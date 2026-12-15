@@ -785,7 +785,7 @@ def render_formal_audit_report_html(log, live_exists=False, model_label=None):
     return (
         f"<div class=\"mb-2 d-flex justify-content-between align-items-center\">"
         f"<span class=\"fw-semibold text-body\">Informe formal de auditoría &middot; Folio #{log.id} "
-        f"<span class=\"text-muted fw-normal small ms-1\">4 secciones &middot; listo para imprimir</span></span>"
+        f"<span class=\"text-muted fw-normal small ms-1\">4 secciones</span></span>"
         f"</div>"
         f"<div class=\"o_audit_formal_report border rounded-3 p-4 bg-view text-body\" "
         f"style=\"border-top: 4px solid #714B67 !important; font-size: 13.5px; line-height: 1.65;\">"

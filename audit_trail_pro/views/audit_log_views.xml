@@ -46,11 +46,6 @@
                             groups="audit_trail_pro.group_audit_manager"
                             invisible="operation != 'unlink' or not snapshot_json or is_restored"
                             confirm="¿Deseas restaurar este registro eliminado? Se creará un nuevo registro con los valores guardados antes de la eliminación."/>
-                    <button name="action_print_formal_report"
-                            string="Imprimir informe formal"
-                            type="object"
-                            class="btn-secondary"
-                            icon="fa-print"/>
                 </header>
                 <sheet>
                     <div class="oe_button_box" name="button_box">
