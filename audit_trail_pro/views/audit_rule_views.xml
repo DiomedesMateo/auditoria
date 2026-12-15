@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_audit_rule_list" model="ir.ui.view">
+        <field name="name">audit.rule.list</field>
+        <field name="model">audit.rule</field>
+        <field name="arch" type="xml">
+            <list string="Reglas de Auditoría CRUD" decoration-muted="state == 'draft'">
+                <field name="name"/>
+                <field name="model_id"/>
+                <field name="model_name"/>
+                <field name="log_create"/>
+                <field name="log_write"/>
+                <field name="log_unlink"/>
+                <field name="persist_on_rollback"/>
+                <field name="log_count"/>
+                <field name="state" widget="badge" decoration-success="state == 'subscribed'" decoration-info="state == 'draft'"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="view_audit_rule_form" model="ir.ui.view">
+        <field name="name">audit.rule.form</field>
+        <field name="model">audit.rule</field>
+        <field name="arch" type="xml">
+            <form string="Regla de Auditoría CRUD">
+                <header>
+                    <button name="action_subscribe" string="Activar" type="object" class="btn-primary" invisible="state == 'subscribed'"/>
+                    <button name="action_unsubscribe" string="Pasar a Borrador" type="object" invisible="state != 'subscribed'"/>
+                    <field name="state" widget="statusbar" statusbar_visible="draft,subscribed"/>
+                </header>
+                <sheet>
+                    <div class="oe_button_box" name="button_box">
+                        <button name="action_view_logs" type="object" class="oe_stat_button" icon="fa-history">
+                            <field name="log_count" widget="statinfo" string="Registros"/>
+                        </button>
+                    </div>
+                    <widget name="web_ribbon" title="Archivado" bg_color="text-bg-danger" invisible="active"/>
+                    <div class="oe_title">
+                        <h1>
+                            <field name="name" placeholder="Ej. Auditoría de Contactos"/>
+                        </h1>
+                    </div>
+                    <group>
+                        <group string="Modelo y Estado">
+                            <field name="active" invisible="1"/>
+                            <field name="model_id" readonly="state == 'subscribed'"/>
+                            <field name="model_name"/>
+                        </group>
+                        <group string="Operaciones y Persistencia">
+                            <field name="log_create"/>
+                            <field name="log_write"/>
+                            <field name="log_unlink"/>
+                            <field name="persist_on_rollback"/>
+                            <field name="ignore_superuser"/>
+                        </group>
+                    </group>
+                    <notebook>
+                        <page name="excluded_fields" string="Campos Excluidos">
+                            <field name="excluded_field_ids" widget="many2many_tags" options="{'no_create': True}"/>
+                        </page>
+                    </notebook>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <record id="view_audit_rule_search" model="ir.ui.view">
+        <field name="name">audit.rule.search</field>
+        <field name="model">audit.rule</field>
+        <field name="arch" type="xml">
+            <search string="Buscar Reglas de Auditoría">
+                <field name="name"/>
+                <field name="model_id"/>
+                <field name="model_name"/>
+                <filter name="filter_subscribed" string="Activas" domain="[('state', '=', 'subscribed')]"/>
+                <filter name="filter_draft" string="Borrador" domain="[('state', '=', 'draft')]"/>
+                <filter name="filter_rollback" string="Persistencia ante Rollback" domain="[('persist_on_rollback', '=', True)]"/>
+                <group>
+                    <filter name="group_state" string="Estado" context="{'group_by': 'state'}"/>
+                    <filter name="group_model" string="Modelo" context="{'group_by': 'model_id'}"/>
+                </group>
+            </search>
+        </field>
+    </record>
+
+    <record id="action_audit_rule" model="ir.actions.act_window">
+        <field name="name">Reglas de Modelos CRUD</field>
+        <field name="res_model">audit.rule</field>
+        <field name="view_mode">list,form</field>
+        <field name="search_view_id" ref="view_audit_rule_search"/>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">
+                Crea una regla para auditar operaciones CRUD en cualquier modelo.
+            </p>
+        </field>
+    </record>
+</odoo>

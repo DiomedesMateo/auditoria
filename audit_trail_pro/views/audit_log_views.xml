@@ -1,0 +1,130 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_audit_log_list" model="ir.ui.view">
+        <field name="name">audit.log.list</field>
+        <field name="model">audit.log</field>
+        <field name="arch" type="xml">
+            <list string="Registros de Auditoría" create="false" edit="false" delete="false"
+                  decoration-danger="transaction_state in ('rolled_back', 'error')"
+                  decoration-success="transaction_state == 'committed'">
+                <field name="event_date"/>
+                <field name="origin" widget="badge"/>
+                <field name="operation" widget="badge"/>
+                <field name="transaction_state" widget="badge"
+                       decoration-success="transaction_state == 'committed'"
+                       decoration-warning="transaction_state == 'rolled_back'"
+                       decoration-danger="transaction_state == 'error'"/>
+                <field name="model_name"/>
+                <field name="res_name"/>
+                <field name="res_id" optional="show"/>
+                <field name="automation_id" optional="show"/>
+                <field name="user_id"/>
+                <field name="duration_ms" optional="hide"/>
+                <field name="company_id" groups="base.group_multi_company" optional="hide"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="view_audit_log_form" model="ir.ui.view">
+        <field name="name">audit.log.form</field>
+        <field name="model">audit.log</field>
+        <field name="arch" type="xml">
+            <form string="Registro de Auditoría" create="false" edit="false" delete="false">
+                <sheet>
+                    <div class="oe_title">
+                        <h1>
+                            <field name="name"/>
+                        </h1>
+                    </div>
+                    <group>
+                        <group string="Evento">
+                            <field name="event_date"/>
+                            <field name="origin"/>
+                            <field name="operation"/>
+                            <field name="transaction_state"/>
+                            <field name="user_id"/>
+                            <field name="company_id" groups="base.group_multi_company"/>
+                        </group>
+                        <group string="Objetivo y Contexto">
+                            <field name="model_id"/>
+                            <field name="model_name"/>
+                            <field name="res_id"/>
+                            <field name="res_name"/>
+                            <field name="res_ids_text" invisible="not res_ids_text"/>
+                            <field name="rule_id" invisible="not rule_id"/>
+                            <field name="automation_id" invisible="not automation_id"/>
+                            <field name="duration_ms" invisible="origin != 'automation'"/>
+                        </group>
+                    </group>
+                    <group string="Información HTTP" invisible="not http_path and not remote_ip">
+                        <field name="http_method"/>
+                        <field name="http_path"/>
+                        <field name="remote_ip"/>
+                    </group>
+                    <group string="Detalle de Error / Rollback" invisible="not error_type and not error_message">
+                        <field name="error_type" invisible="not error_type"/>
+                        <field name="error_message"/>
+                    </group>
+                    <notebook>
+                        <page name="field_changes" string="Detalle de Cambios" invisible="origin == 'automation' and not line_ids">
+                            <field name="line_ids" readonly="1">
+                                <list string="Campos" create="false" edit="false" delete="false">
+                                    <field name="field_description"/>
+                                    <field name="field_name"/>
+                                    <field name="field_type" optional="hide"/>
+                                    <field name="old_value"/>
+                                    <field name="new_value"/>
+                                </list>
+                            </field>
+                        </page>
+                    </notebook>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <record id="view_audit_log_search" model="ir.ui.view">
+        <field name="name">audit.log.search</field>
+        <field name="model">audit.log</field>
+        <field name="arch" type="xml">
+            <search string="Buscar Registros de Auditoría">
+                <field name="name"/>
+                <field name="model_name"/>
+                <field name="res_name"/>
+                <field name="res_id"/>
+                <field name="user_id"/>
+                <field name="automation_id"/>
+                <filter name="filter_crud" string="Operaciones CRUD" domain="[('origin', '=', 'crud')]"/>
+                <filter name="filter_automation" string="Automatizaciones" domain="[('origin', '=', 'automation')]"/>
+                <separator/>
+                <filter name="filter_create" string="Creaciones" domain="[('operation', '=', 'create')]"/>
+                <filter name="filter_write" string="Modificaciones" domain="[('operation', '=', 'write')]"/>
+                <filter name="filter_unlink" string="Eliminaciones" domain="[('operation', '=', 'unlink')]"/>
+                <separator/>
+                <filter name="filter_rollback_or_error" string="Revertidos / Errores" domain="[('transaction_state', 'in', ('rolled_back', 'error'))]"/>
+                <filter name="filter_committed" string="Confirmados" domain="[('transaction_state', '=', 'committed')]"/>
+                <group>
+                    <filter name="group_origin" string="Origen" context="{'group_by': 'origin'}"/>
+                    <filter name="group_operation" string="Operación" context="{'group_by': 'operation'}"/>
+                    <filter name="group_state" string="Estado de transacción" context="{'group_by': 'transaction_state'}"/>
+                    <filter name="group_model" string="Modelo" context="{'group_by': 'model_name'}"/>
+                    <filter name="group_user" string="Usuario" context="{'group_by': 'user_id'}"/>
+                    <filter name="group_automation" string="Automatización" context="{'group_by': 'automation_id'}"/>
+                    <filter name="group_date" string="Fecha" context="{'group_by': 'event_date:day'}"/>
+                </group>
+            </search>
+        </field>
+    </record>
+
+    <record id="action_audit_log" model="ir.actions.act_window">
+        <field name="name">Registros de Auditoría</field>
+        <field name="res_model">audit.log</field>
+        <field name="view_mode">list,form</field>
+        <field name="search_view_id" ref="view_audit_log_search"/>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">
+                Aún no hay eventos registrados en la auditoría.
+            </p>
+        </field>
+    </record>
+</odoo>

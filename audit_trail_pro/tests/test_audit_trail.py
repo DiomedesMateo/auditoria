@@ -1,0 +1,147 @@
+from odoo.exceptions import UserError, ValidationError
+from odoo.tests.common import TransactionCase
+
+
+class TestAuditTrailPro(TransactionCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.partner_model = cls.env["ir.model"]._get("res.partner")
+        cls.email_field = cls.env["ir.model.fields"].search(
+            [("model_id", "=", cls.partner_model.id), ("name", "=", "email")],
+            limit=1,
+        )
+        cls.rule = cls.env["audit.rule"].create({
+            "name": "Auditoría Partner Test",
+            "model_id": cls.partner_model.id,
+            "log_create": True,
+            "log_write": True,
+            "log_unlink": True,
+            "persist_on_rollback": False,
+            "excluded_field_ids": [(6, 0, cls.email_field.ids)],
+        })
+        cls.rule.action_subscribe()
+
+    def test_01_crud_create_write_unlink(self):
+        partner = self.env["res.partner"].create({
+            "name": "Cliente Prueba Auditoría",
+            "phone": "555-0100",
+        })
+        create_log = self.env["audit.log"].search(
+            [
+                ("model_name", "=", "res.partner"),
+                ("res_id", "=", partner.id),
+                ("operation", "=", "create"),
+            ],
+            limit=1,
+        )
+        self.assertTrue(create_log, "Debe registrarse el evento create.")
+        self.assertEqual(create_log.origin, "crud")
+
+        # Campo excluido no debe generar log si solo cambia ese campo
+        partner.write({"email": "ignorado@example.com"})
+        write_logs_before = self.env["audit.log"].search_count([
+            ("model_name", "=", "res.partner"),
+            ("res_id", "=", partner.id),
+            ("operation", "=", "write"),
+        ])
+        self.assertEqual(write_logs_before, 0)
+
+        # Escritura con mismo valor tampoco genera log
+        partner.write({"phone": "555-0100"})
+        write_logs_same = self.env["audit.log"].search_count([
+            ("model_name", "=", "res.partner"),
+            ("res_id", "=", partner.id),
+            ("operation", "=", "write"),
+        ])
+        self.assertEqual(write_logs_same, 0)
+
+        # Modificación real de campo auditado
+        partner.write({"phone": "555-0200"})
+        write_log = self.env["audit.log"].search(
+            [
+                ("model_name", "=", "res.partner"),
+                ("res_id", "=", partner.id),
+                ("operation", "=", "write"),
+            ],
+            limit=1,
+        )
+        self.assertTrue(write_log, "Debe registrarse el evento write.")
+        phone_line = write_log.line_ids.filtered(lambda l: l.field_name == "phone")
+        self.assertEqual(phone_line.old_value, "555-0100")
+        self.assertEqual(phone_line.new_value, "555-0200")
+
+        partner_id = partner.id
+        partner.unlink()
+        unlink_log = self.env["audit.log"].search(
+            [
+                ("model_name", "=", "res.partner"),
+                ("res_id", "=", partner_id),
+                ("operation", "=", "unlink"),
+            ],
+            limit=1,
+        )
+        self.assertTrue(unlink_log, "Debe registrarse el evento unlink.")
+
+    def test_02_logs_are_immutable(self):
+        partner = self.env["res.partner"].create({"name": "Inmutable Test"})
+        log = self.env["audit.log"].search(
+            [("model_name", "=", "res.partner"), ("res_id", "=", partner.id)],
+            limit=1,
+        )
+        self.assertTrue(log)
+        with self.assertRaises(UserError):
+            log.write({"name": "Alterado"})
+        with self.assertRaises(UserError):
+            log.unlink()
+        if log.line_ids:
+            with self.assertRaises(UserError):
+                log.line_ids[0].write({"new_value": "Alterado"})
+            with self.assertRaises(UserError):
+                log.line_ids[0].unlink()
+
+    def test_03_forbidden_model_constraint(self):
+        audit_log_model = self.env["ir.model"]._get("audit.log")
+        with self.assertRaises(ValidationError):
+            self.env["audit.rule"].create({
+                "name": "Regla Inválida",
+                "model_id": audit_log_model.id,
+            })
+
+    def test_04_automation_audit_enqueue_and_error(self):
+        server_action_ok = self.env["ir.actions.server"].create({
+            "name": "Acción OK Test",
+            "model_id": self.partner_model.id,
+            "state": "code",
+            "code": "records.write({'comment': 'Ejecutado'})",
+        })
+        automation = self.env["base.automation"].create({
+            "name": "Auto Vigilada Test",
+            "model_id": self.partner_model.id,
+            "trigger": "on_create_or_write",
+            "audit_enabled": True,
+            "action_server_ids": [(6, 0, server_action_ok.ids)],
+        })
+        partner = self.env["res.partner"].create({"name": "Partner Auto"})
+        buffer = self.env.cr.postcommit.data.get("audit_trail_pro_buffer", [])
+        auto_entries = [p for p in buffer if p.get("automation_id") == automation.id]
+        self.assertTrue(auto_entries, "La automatización vigilada debe encolar log autónomo.")
+        self.assertEqual(auto_entries[-1]["transaction_state"], "committed")
+
+        server_action_fail = self.env["ir.actions.server"].create({
+            "name": "Acción Error Test",
+            "model_id": self.partner_model.id,
+            "state": "code",
+            "code": "raise UserError('Fallo forzado para probar rollback')",
+        })
+        automation.write({"action_server_ids": [(6, 0, server_action_fail.ids)]})
+        with self.assertRaises(UserError):
+            automation._process(partner)
+        buffer = self.env.cr.postcommit.data.get("audit_trail_pro_buffer", [])
+        error_entries = [
+            p
+            for p in buffer
+            if p.get("automation_id") == automation.id and p.get("transaction_state") == "error"
+        ]
+        self.assertTrue(error_entries, "Debe encolar el error de la automatización.")
+        self.assertEqual(error_entries[-1]["error_type"], "UserError")

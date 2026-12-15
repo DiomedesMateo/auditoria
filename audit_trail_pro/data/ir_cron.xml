@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <data noupdate="1">
+        <record id="ir_config_param_audit_retention_days" model="ir.config_parameter">
+            <field name="key">audit_trail_pro.retention_days</field>
+            <field name="value">0</field>
+        </record>
+
+        <record id="ir_cron_audit_purge_old_logs" model="ir.cron">
+            <field name="name">Audit Trail Pro: Purgar registros antiguos</field>
+            <field name="model_id" ref="model_audit_log"/>
+            <field name="state">code</field>
+            <field name="code">model._cron_purge_old_logs()</field>
+            <field name="interval_number">1</field>
+            <field name="interval_type">days</field>
+            <field name="active" eval="False"/>
+        </record>
+    </data>
+</odoo>

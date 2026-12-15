@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_base_automation_form_audit" model="ir.ui.view">
+        <field name="name">base.automation.form.audit</field>
+        <field name="model">base.automation</field>
+        <field name="inherit_id" ref="base_automation.view_base_automation_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//div[@name='button_box']" position="inside">
+                <button name="action_view_audit_logs" type="object"
+                        class="oe_stat_button" icon="fa-history"
+                        groups="audit_trail_pro.group_audit_viewer">
+                    <field name="audit_log_count" widget="statinfo" string="Auditoría"/>
+                </button>
+            </xpath>
+            <xpath expr="//field[@name='trigger']" position="after">
+                <field name="audit_enabled" groups="audit_trail_pro.group_audit_manager"/>
+            </xpath>
+        </field>
+    </record>
+
+    <record id="view_base_automation_audit_list" model="ir.ui.view">
+        <field name="name">base.automation.audit.list</field>
+        <field name="model">base.automation</field>
+        <field name="priority" eval="90"/>
+        <field name="arch" type="xml">
+            <list string="Automatizaciones Vigiladas" editable="bottom">
+                <field name="name" readonly="1"/>
+                <field name="model_id" readonly="1"/>
+                <field name="trigger" readonly="1"/>
+                <field name="active" readonly="1"/>
+                <field name="audit_enabled" widget="boolean_toggle"/>
+                <field name="audit_log_count" readonly="1"/>
+                <button name="action_view_audit_logs" type="object" string="Ver Logs" icon="fa-history"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="action_audit_monitored_automations" model="ir.actions.act_window">
+        <field name="name">Automatizaciones Vigiladas</field>
+        <field name="res_model">base.automation</field>
+        <field name="view_mode">list,form</field>
+        <field name="view_id" ref="view_base_automation_audit_list"/>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">
+                Activa el interruptor "Auditar ejecución" en las reglas de automatización que desees vigilar.
+            </p>
+        </field>
+    </record>
+</odoo>

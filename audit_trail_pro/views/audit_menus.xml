@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <menuitem id="menu_audit_root"
+              name="Auditoría"
+              web_icon="audit_trail_pro,static/description/icon.png"
+              groups="audit_trail_pro.group_audit_viewer"
+              sequence="95"/>
+
+    <menuitem id="menu_audit_logs"
+              name="Registros de Auditoría"
+              parent="menu_audit_root"
+              action="action_audit_log"
+              sequence="10"/>
+
+    <menuitem id="menu_audit_config"
+              name="Configuración"
+              parent="menu_audit_root"
+              groups="audit_trail_pro.group_audit_manager"
+              sequence="90"/>
+
+    <menuitem id="menu_audit_rules"
+              name="Reglas de Modelos CRUD"
+              parent="menu_audit_config"
+              action="action_audit_rule"
+              sequence="10"/>
+
+    <menuitem id="menu_audit_automations"
+              name="Automatizaciones Vigiladas"
+              parent="menu_audit_config"
+              action="action_audit_monitored_automations"
+              sequence="20"/>
+</odoo>
