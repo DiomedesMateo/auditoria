@@ -5,3 +5,5 @@ access_audit_log_viewer,audit.log.viewer,model_audit_log,group_audit_viewer,1,0,
 access_audit_log_manager,audit.log.manager,model_audit_log,group_audit_manager,1,0,0,0
 access_audit_log_line_viewer,audit.log.line.viewer,model_audit_log_line,group_audit_viewer,1,0,0,0
 access_audit_log_line_manager,audit.log.line.manager,model_audit_log_line,group_audit_manager,1,0,0,0
+access_audit_record_viewer,audit.record.viewer,model_audit_record,group_audit_viewer,1,0,0,0
+access_audit_record_manager,audit.record.manager,model_audit_record,group_audit_manager,1,0,0,0

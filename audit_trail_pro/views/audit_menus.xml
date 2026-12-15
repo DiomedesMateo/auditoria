@@ -6,8 +6,14 @@
               groups="audit_trail_pro.group_audit_viewer"
               sequence="95"/>
 
+    <menuitem id="menu_audit_records"
+              name="Expedientes Auditados"
+              parent="menu_audit_root"
+              action="action_audit_record"
+              sequence="5"/>
+
     <menuitem id="menu_audit_logs"
-              name="Registros de Auditoría"
+              name="Todos los Eventos"
               parent="menu_audit_root"
               action="action_audit_log"
               sequence="10"/>

@@ -17,11 +17,44 @@ SNAPSHOT_SKIP_FIELDS = frozenset({
 FORBIDDEN_MODELS = frozenset({
     "audit.log",
     "audit.log.line",
+    "audit.record",
     "audit.rule",
     "ir.logging",
     "bus.bus",
     "bus.presence",
     "ir.cron.trigger",
+})
+
+IMPACT_EXCLUDED_MODELS = frozenset({
+    "audit.log",
+    "audit.log.line",
+    "audit.record",
+    "audit.rule",
+    "mail.message",
+    "mail.followers",
+    "mail.notification",
+    "mail.tracking.value",
+    "ir.attachment",
+    "ir.logging",
+    "bus.bus",
+    "bus.presence",
+    "ir.model.data",
+    "ir.cron.trigger",
+})
+
+KEY_IMPACT_FIELDS = frozenset({
+    "active",
+    "state",
+    "stage_id",
+    "partner_id",
+    "company_id",
+    "location_id",
+    "location_dest_id",
+    "product_id",
+    "parent_id",
+    "user_id",
+    "currency_id",
+    "pricelist_id",
 })
 
 DEFAULT_EXCLUDED_FIELDS = frozenset({
@@ -126,6 +159,158 @@ def serialize_record_snapshot(record):
     return json.dumps(snapshot, ensure_ascii=False)
 
 
+def _format_cause_label(origin, user_name, automation_name=None, http_method=None, http_path=None, is_restoring=False):
+    actor = user_name or "Sistema"
+    if is_restoring:
+        return f"{actor} mediante restauración desde Audit Trail Pro"
+    if origin == "automation":
+        rule_txt = automation_name or "Regla de automatización"
+        return f"la regla de automatización «{rule_txt}» (ejecutada bajo el usuario {actor})"
+    if http_method and http_path:
+        return f"{actor} desde petición {http_method} {http_path}"
+    return f"{actor} mediante proceso interno / servidor"
+
+
+def build_narrative_summary(
+    operation,
+    origin,
+    user_name,
+    model_name,
+    res_id,
+    res_name,
+    lines=None,
+    automation_name=None,
+    transaction_state="committed",
+    error_type=None,
+    error_message=None,
+    http_method=None,
+    http_path=None,
+    is_restoring=False,
+    duration_ms=0.0,
+    affected_count=1,
+):
+    """Genera una descripción explícita en español de qué pasó, quién/qué lo causó y su detalle."""
+    cause = _format_cause_label(
+        origin,
+        user_name,
+        automation_name=automation_name,
+        http_method=http_method,
+        http_path=http_path,
+        is_restoring=is_restoring,
+    )
+    target = f"{res_name or 'Sin nombre'} ({model_name} #{res_id})"
+    parts = []
+
+    if origin == "automation":
+        parts.append(
+            f"Se disparó {cause} sobre {affected_count} registro(s), principal: {target} "
+            f"(duración: {duration_ms} ms)."
+        )
+    elif operation == "create":
+        action_txt = "Se restauró" if is_restoring else "Se creó"
+        parts.append(f"{action_txt} el registro {target}, ejecutado por {cause}.")
+        if lines:
+            preview = [
+                f"• {ln.get('field_description') or ln['field_name']}: {ln.get('new_value') or '—'}"
+                for ln in lines[:12]
+                if ln.get("new_value")
+            ]
+            if preview:
+                parts.append("Valores iniciales:\n" + "\n".join(preview))
+                if len(lines) > 12:
+                    parts.append(f"... y {len(lines) - 12} campo(s) adicional(es).")
+    elif operation == "write":
+        parts.append(f"Se modificó el registro {target}, ejecutado por {cause}.")
+        if lines:
+            changes = [
+                f"• {ln.get('field_description') or ln['field_name']}: "
+                f"«{ln.get('old_value') or 'vacío'}» → «{ln.get('new_value') or 'vacío'}»"
+                for ln in lines[:20]
+            ]
+            parts.append("Cambios realizados:\n" + "\n".join(changes))
+            if len(lines) > 20:
+                parts.append(f"... y {len(lines) - 20} campo(s) adicional(es).")
+    elif operation == "unlink":
+        parts.append(f"Se eliminó permanentemente el registro {target}, ejecutado por {cause}.")
+        if lines:
+            snapshot_lines = [
+                f"• {ln.get('field_description') or ln['field_name']}: {ln.get('old_value')}"
+                for ln in lines[:12]
+                if ln.get("old_value")
+            ]
+            if snapshot_lines:
+                parts.append("Datos previos a la eliminación:\n" + "\n".join(snapshot_lines))
+    else:
+        parts.append(f"Operación '{operation}' sobre {target}, ejecutada por {cause}.")
+
+    if transaction_state == "error":
+        err_head = error_type or "Error"
+        err_detail = (error_message or "").splitlines()[0] if error_message else ""
+        parts.append(
+            f"⚠️ La ejecución falló ({err_head}) y la transacción SQL fue revertida: {err_detail}".strip()
+        )
+    elif transaction_state == "rolled_back":
+        parts.append("⚠️ Transacción revertida (ROLLBACK): los cambios no se guardaron en base de datos.")
+
+    return "\n\n".join(parts)
+
+
+def detect_relational_impact(record, operation, changed_fields=None):
+    """Detecta si otros registros relacionados se ven afectados por una eliminación o cambio clave."""
+    if operation == "unlink":
+        pass
+    elif operation == "write":
+        if not changed_fields or not (set(changed_fields) & KEY_IMPACT_FIELDS):
+            return False
+    else:
+        return False
+
+    try:
+        ref_fields = record.env["audit.rule"].sudo()._get_referencing_m2o_fields(record._name)
+    except Exception:
+        return False
+
+    if not ref_fields:
+        return False
+
+    findings = []
+    for ref_model_name, fname, fdesc, on_delete in ref_fields[:20]:
+        if ref_model_name not in record.env:
+            continue
+        try:
+            ref_model = record.env[ref_model_name].sudo()
+            if ref_model.is_transient():
+                continue
+            count = ref_model.search_count([(fname, "=", record.id)])
+            if not count:
+                continue
+            samples = ref_model.search([(fname, "=", record.id)], limit=5)
+            sample_names = ", ".join(s.display_name or f"#{s.id}" for s in samples)
+            if count > 5:
+                sample_names += f" (+{count - 5} más)"
+            model_label = ref_model._description or ref_model_name
+            if operation == "unlink":
+                if on_delete == "cascade":
+                    effect = "se eliminarán en cascada"
+                elif on_delete == "restrict":
+                    effect = "bloquean la eliminación mientras existan"
+                else:
+                    effect = "perderán la referencia (campo quedará vacío)"
+            else:
+                changed_txt = ", ".join(sorted(set(changed_fields) & KEY_IMPACT_FIELDS))
+                effect = f"dependen de este registro y pueden verse afectados por el cambio en ({changed_txt})"
+            findings.append(
+                f"• {count} registro(s) en «{model_label}» ({ref_model_name}.{fname} / {fdesc}) "
+                f"{effect}: {sample_names}."
+            )
+        except Exception:
+            continue
+
+    if not findings:
+        return False
+    return "Registros relacionados afectados:\n" + "\n".join(findings)
+
+
 def _flush_buffer(registry, payloads, rolled_back=False):
     """Vuelca el buffer de auditoría en un cursor autónomo de PostgreSQL."""
     if not payloads:
@@ -140,6 +325,10 @@ def _flush_buffer(registry, payloads, rolled_back=False):
                 item["transaction_state"] = "rolled_back"
                 prev_msg = item.get("error_message") or ""
                 item["error_message"] = f"{rollback_note}\n{prev_msg}".strip()
+                prev_narr = item.get("narrative_summary") or ""
+                rb_line = "⚠️ Transacción revertida (ROLLBACK): los cambios no se guardaron en base de datos."
+                if rb_line not in prev_narr:
+                    item["narrative_summary"] = f"{prev_narr}\n\n{rb_line}".strip()
 
     try:
         with registry.cursor() as audit_cr:

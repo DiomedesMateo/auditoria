@@ -1,7 +1,11 @@
 from odoo import api, fields, models, tools
 from odoo.exceptions import ValidationError
 
-from .audit_transaction import DEFAULT_EXCLUDED_FIELDS, FORBIDDEN_MODELS
+from .audit_transaction import (
+    DEFAULT_EXCLUDED_FIELDS,
+    FORBIDDEN_MODELS,
+    IMPACT_EXCLUDED_MODELS,
+)
 
 
 class AuditRule(models.Model):
@@ -135,6 +139,26 @@ class AuditRule(models.Model):
     @api.model
     def _get_rule_for_model(self, model_name):
         return self._get_active_rules_map().get(model_name)
+
+    @tools.ormcache("model_name")
+    def _get_referencing_m2o_fields(self, model_name):
+        """Devuelve tuplas (modelo_origen, campo, etiqueta, on_delete) que apuntan a model_name."""
+        ir_fields = self.env["ir.model.fields"].sudo().search([
+            ("ttype", "=", "many2one"),
+            ("relation", "=", model_name),
+            ("store", "=", True),
+        ])
+        result = []
+        for fld in ir_fields:
+            if fld.model in IMPACT_EXCLUDED_MODELS:
+                continue
+            result.append((
+                fld.model,
+                fld.name,
+                fld.field_description or fld.name,
+                fld.on_delete or "set null",
+            ))
+        return tuple(result)
 
     @api.model_create_multi
     def create(self, vals_list):

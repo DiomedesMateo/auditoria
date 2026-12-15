@@ -183,3 +183,36 @@ class TestAuditTrailPro(TransactionCase):
 
         with self.assertRaises(UserError):
             unlink_log.action_restore_record()
+
+    def test_06_dossier_grouping_narrative_and_restore_link(self):
+        manager_group = self.env.ref("audit_trail_pro.group_audit_manager")
+        self.env.user.write({"group_ids": [(4, manager_group.id)]})
+
+        partner = self.env["res.partner"].create({
+            "name": "Expediente Único Test",
+            "phone": "555-1111",
+        })
+        old_id = partner.id
+        partner.write({"phone": "555-2222"})
+        partner.write({"phone": "555-3333"})
+        partner.unlink()
+
+        dossier = self.env["audit.record"].search(
+            [("model_name", "=", "res.partner"), ("res_id", "=", old_id)],
+            limit=1,
+        )
+        self.assertTrue(dossier, "Debe existir un expediente único para el registro.")
+        self.assertEqual(dossier.record_state, "deleted")
+        self.assertEqual(dossier.create_count, 1)
+        self.assertEqual(dossier.write_count, 2)
+        self.assertEqual(dossier.unlink_count, 1)
+        self.assertTrue(dossier.can_restore)
+        for log in dossier.log_ids:
+            self.assertTrue(log.narrative_summary, "Cada evento debe tener narrativa explícita.")
+
+        dossier.action_restore_record()
+        self.assertEqual(dossier.record_state, "restored")
+        self.assertNotEqual(dossier.res_id, old_id)
+        self.assertIn(str(old_id), dossier.previous_res_ids or "")
+        self.assertEqual(dossier.create_count, 2)
+        self.assertEqual(dossier.event_count, 5)

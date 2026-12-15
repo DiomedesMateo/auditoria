@@ -1,0 +1,179 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_audit_record_list" model="ir.ui.view">
+        <field name="name">audit.record.list</field>
+        <field name="model">audit.record</field>
+        <field name="arch" type="xml">
+            <list string="Expedientes Auditados" create="false" edit="false" delete="false"
+                  decoration-danger="record_state == 'deleted' or last_transaction_state in ('rolled_back', 'error')"
+                  decoration-success="record_state == 'restored'">
+                <field name="res_name" string="Registro"/>
+                <field name="model_name"/>
+                <field name="res_id"/>
+                <field name="record_state" widget="badge"
+                       decoration-info="record_state == 'active'"
+                       decoration-danger="record_state == 'deleted'"
+                       decoration-success="record_state == 'restored'"/>
+                <field name="event_count" string="Eventos"/>
+                <field name="write_count" string="Modif."/>
+                <field name="unlink_count" string="Elim." optional="show"/>
+                <field name="automation_count" string="Auto." optional="show"/>
+                <field name="rollback_error_count" string="Rollbacks/Err." optional="show"/>
+                <field name="last_operation" widget="badge"/>
+                <field name="last_user_id"/>
+                <field name="last_event_date"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="view_audit_record_form" model="ir.ui.view">
+        <field name="name">audit.record.form</field>
+        <field name="model">audit.record</field>
+        <field name="arch" type="xml">
+            <form string="Expediente de Auditoría" create="false" edit="false" delete="false">
+                <header>
+                    <button name="action_restore_record"
+                            string="Restaurar registro"
+                            type="object"
+                            class="btn-primary"
+                            groups="audit_trail_pro.group_audit_manager"
+                            invisible="not can_restore"
+                            confirm="¿Deseas restaurar este registro eliminado? Se creará un nuevo registro con los valores guardados antes de la eliminación y quedará enlazado a este mismo expediente."/>
+                </header>
+                <sheet>
+                    <div class="oe_button_box" name="button_box">
+                        <button name="action_open_source_record"
+                                type="object"
+                                class="oe_stat_button"
+                                icon="fa-external-link"
+                                invisible="record_state == 'deleted'">
+                            <span class="o_stat_text">Ir al registro</span>
+                        </button>
+                        <button name="action_view_all_events"
+                                type="object"
+                                class="oe_stat_button"
+                                icon="fa-list-ul">
+                            <field name="event_count" widget="statinfo" string="Todos"/>
+                        </button>
+                        <button name="action_view_writes"
+                                type="object"
+                                class="oe_stat_button"
+                                icon="fa-pencil">
+                            <field name="write_count" widget="statinfo" string="Modificaciones"/>
+                        </button>
+                        <button name="action_view_unlinks"
+                                type="object"
+                                class="oe_stat_button"
+                                icon="fa-trash">
+                            <field name="unlink_count" widget="statinfo" string="Eliminaciones"/>
+                        </button>
+                        <button name="action_view_automations"
+                                type="object"
+                                class="oe_stat_button"
+                                icon="fa-cogs">
+                            <field name="automation_count" widget="statinfo" string="Automatizaciones"/>
+                        </button>
+                        <button name="action_view_rollbacks_errors"
+                                type="object"
+                                class="oe_stat_button"
+                                icon="fa-exclamation-triangle">
+                            <field name="rollback_error_count" widget="statinfo" string="Rollbacks/Errores"/>
+                        </button>
+                    </div>
+                    <widget name="web_ribbon" title="Eliminado" bg_color="text-bg-danger" invisible="record_state != 'deleted'"/>
+                    <widget name="web_ribbon" title="Restaurado" bg_color="text-bg-success" invisible="record_state != 'restored'"/>
+                    <field name="can_restore" invisible="1"/>
+                    <field name="record_state" invisible="1"/>
+                    <field name="last_impact" invisible="1"/>
+                    <div class="oe_title">
+                        <h1>
+                            <field name="name"/>
+                        </h1>
+                    </div>
+                    <group>
+                        <group string="Identificación del Registro">
+                            <field name="model_id"/>
+                            <field name="model_name"/>
+                            <field name="res_id"/>
+                            <field name="previous_res_ids" invisible="not previous_res_ids"/>
+                            <field name="res_name"/>
+                        </group>
+                        <group string="Estado y Actividad">
+                            <field name="record_state"/>
+                            <field name="first_event_date"/>
+                            <field name="last_event_date"/>
+                            <field name="last_user_id"/>
+                            <field name="last_operation"/>
+                            <field name="last_transaction_state"/>
+                        </group>
+                    </group>
+                    <group string="Qué ocurrió y quién lo causó (Último evento)">
+                        <field name="last_narrative" nolabel="1" colspan="2"/>
+                    </group>
+                    <group string="Impacto en otros registros" invisible="not last_impact">
+                        <field name="last_impact" nolabel="1" colspan="2"/>
+                    </group>
+                    <notebook>
+                        <page name="timeline" string="Línea de Tiempo Completa">
+                            <field name="log_ids" readonly="1">
+                                <list string="Eventos del Expediente" create="false" edit="false" delete="false"
+                                      decoration-danger="transaction_state in ('rolled_back', 'error')"
+                                      decoration-success="transaction_state == 'committed'">
+                                    <field name="event_date"/>
+                                    <field name="origin" widget="badge"/>
+                                    <field name="operation" widget="badge"/>
+                                    <field name="transaction_state" widget="badge"
+                                           decoration-success="transaction_state == 'committed'"
+                                           decoration-warning="transaction_state == 'rolled_back'"
+                                           decoration-danger="transaction_state == 'error'"/>
+                                    <field name="user_id"/>
+                                    <field name="automation_id" optional="show"/>
+                                    <field name="narrative_summary" string="Qué ocurrió"/>
+                                    <field name="impact_summary" string="Impacto" optional="show"/>
+                                </list>
+                            </field>
+                        </page>
+                    </notebook>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <record id="view_audit_record_search" model="ir.ui.view">
+        <field name="name">audit.record.search</field>
+        <field name="model">audit.record</field>
+        <field name="arch" type="xml">
+            <search string="Buscar Expedientes Auditados">
+                <field name="name"/>
+                <field name="res_name"/>
+                <field name="model_name"/>
+                <field name="res_id"/>
+                <field name="last_user_id"/>
+                <filter name="filter_active" string="Activos" domain="[('record_state', '=', 'active')]"/>
+                <filter name="filter_deleted" string="Eliminados" domain="[('record_state', '=', 'deleted')]"/>
+                <filter name="filter_restored" string="Restaurados" domain="[('record_state', '=', 'restored')]"/>
+                <separator/>
+                <filter name="filter_with_errors" string="Con Rollbacks o Errores" domain="[('last_transaction_state', 'in', ('rolled_back', 'error'))]"/>
+                <filter name="filter_with_impact" string="Con impacto en otros registros" domain="[('last_impact', '!=', False)]"/>
+                <group>
+                    <filter name="group_model" string="Modelo" context="{'group_by': 'model_name'}"/>
+                    <filter name="group_state" string="Estado" context="{'group_by': 'record_state'}"/>
+                    <filter name="group_user" string="Último Usuario" context="{'group_by': 'last_user_id'}"/>
+                    <filter name="group_date" string="Último Evento" context="{'group_by': 'last_event_date:day'}"/>
+                </group>
+            </search>
+        </field>
+    </record>
+
+    <record id="action_audit_record" model="ir.actions.act_window">
+        <field name="name">Expedientes Auditados</field>
+        <field name="res_model">audit.record</field>
+        <field name="view_mode">list,form</field>
+        <field name="search_view_id" ref="view_audit_record_search"/>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">
+                Aquí se agrupan todos los movimientos por cada registro auditado.
+            </p>
+        </field>
+    </record>
+</odoo>

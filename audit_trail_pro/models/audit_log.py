@@ -109,6 +109,35 @@ class AuditLog(models.Model):
         readonly=True,
         ondelete="set null",
     )
+    record_id = fields.Many2one(
+        comodel_name="audit.record",
+        string="Expediente",
+        ondelete="cascade",
+        index=True,
+        readonly=True,
+    )
+    narrative_summary = fields.Text(
+        string="Descripción detallada del evento",
+        readonly=True,
+    )
+    impact_summary = fields.Text(
+        string="Impacto en otros registros",
+        readonly=True,
+    )
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        RecordModel = self.env["audit.record"].sudo()
+        for vals in vals_list:
+            if not vals.get("record_id") and vals.get("model_name") and vals.get("res_id"):
+                dossier = RecordModel._find_or_create_for_log(vals)
+                if dossier:
+                    vals["record_id"] = dossier.id
+        logs = super().create(vals_list)
+        for log in logs:
+            if log.record_id:
+                log.record_id.sudo()._sync_from_log(log)
+        return logs
 
     def write(self, vals):
         if not self.env.context.get("audit_internal_write"):
@@ -184,7 +213,10 @@ class AuditLog(models.Model):
 
         target_model = self.env[self.model_name]
         create_vals = self._prepare_restore_values(target_model, raw_vals)
-        restored = target_model.with_context(audit_restoring=True).create(create_vals)
+        restored = target_model.with_context(
+            audit_restoring=True,
+            audit_target_record_id=self.record_id.id if self.record_id else False,
+        ).create(create_vals)
 
         self.sudo().with_context(audit_internal_write=True).write({
             "is_restored": True,
@@ -192,6 +224,8 @@ class AuditLog(models.Model):
             "restored_date": fields.Datetime.now(),
             "restored_by_id": self.env.uid,
         })
+        if self.record_id:
+            self.record_id.sudo()._register_restored_id(restored.id)
         return {
             "type": "ir.actions.act_window",
             "name": f"Registro restaurado ({self.model_name})",

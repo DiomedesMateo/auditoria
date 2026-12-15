@@ -3,7 +3,11 @@ import traceback
 
 from odoo import fields, models
 
-from .audit_transaction import enqueue_autonomous_log, extract_http_metadata
+from .audit_transaction import (
+    build_narrative_summary,
+    enqueue_autonomous_log,
+    extract_http_metadata,
+)
 
 
 class BaseAutomationAudit(models.Model):
@@ -56,6 +60,24 @@ class BaseAutomationAudit(models.Model):
             res_name = f"{len(rec_ids)} registros ({records[0].display_name}...)"
         else:
             res_name = False
+        model_name = self.model_id.model or (records._name if records else False)
+        user_name = self.env.user.name or self.env.user.login
+        narrative = build_narrative_summary(
+            operation="automation",
+            origin="automation",
+            user_name=user_name,
+            model_name=model_name or "",
+            res_id=first_id,
+            res_name=res_name,
+            automation_name=self.name,
+            transaction_state=state,
+            error_type=error_type,
+            error_message=error_msg,
+            http_method=method,
+            http_path=path,
+            duration_ms=elapsed_ms,
+            affected_count=len(rec_ids),
+        )
         return {
             "name": f"Automatización: {self.name}",
             "user_id": self.env.uid,
@@ -63,7 +85,7 @@ class BaseAutomationAudit(models.Model):
             "origin": "automation",
             "operation": "automation",
             "transaction_state": state,
-            "model_name": self.model_id.model or (records._name if records else False),
+            "model_name": model_name,
             "model_id": self.model_id.id or False,
             "res_id": first_id,
             "res_name": res_name,
@@ -76,6 +98,7 @@ class BaseAutomationAudit(models.Model):
             "http_method": method,
             "http_path": path,
             "remote_ip": remote_ip,
+            "narrative_summary": narrative,
         }
 
     def _process(self, records, domain_post=None):

@@ -15,6 +15,7 @@
                        decoration-warning="transaction_state == 'rolled_back'"
                        decoration-danger="transaction_state == 'error'"/>
                 <field name="model_name"/>
+                <field name="record_id" optional="show"/>
                 <field name="res_name"/>
                 <field name="res_id" optional="show"/>
                 <field name="automation_id" optional="show"/>
@@ -68,6 +69,7 @@
                             <field name="company_id" groups="base.group_multi_company"/>
                         </group>
                         <group string="Objetivo y Contexto">
+                            <field name="record_id" invisible="not record_id"/>
                             <field name="model_id"/>
                             <field name="model_name"/>
                             <field name="res_id"/>
@@ -77,6 +79,12 @@
                             <field name="automation_id" invisible="not automation_id"/>
                             <field name="duration_ms" invisible="origin != 'automation'"/>
                         </group>
+                    </group>
+                    <group string="Qué ocurrió y quién lo causó">
+                        <field name="narrative_summary" nolabel="1" colspan="2"/>
+                    </group>
+                    <group string="Impacto en otros registros" invisible="not impact_summary">
+                        <field name="impact_summary" nolabel="1" colspan="2"/>
                     </group>
                     <group string="Información HTTP" invisible="not http_path and not remote_ip">
                         <field name="http_method"/>
@@ -117,6 +125,7 @@
             <search string="Buscar Registros de Auditoría">
                 <field name="name"/>
                 <field name="model_name"/>
+                <field name="record_id" optional="show"/>
                 <field name="res_name"/>
                 <field name="res_id"/>
                 <field name="user_id"/>

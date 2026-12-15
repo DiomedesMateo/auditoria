@@ -4,6 +4,8 @@ from odoo import SUPERUSER_ID, Command, api, models
 
 from .audit_transaction import (
     FORBIDDEN_MODELS,
+    build_narrative_summary,
+    detect_relational_impact,
     enqueue_autonomous_log,
     extract_http_metadata,
     format_field_value,
@@ -36,11 +38,27 @@ class BaseModelAuditHook(models.AbstractModel):
             return None
         return rule
 
-    def _audit_build_base_payload(self, rule, operation, res_id, res_name, lines):
+    def _audit_build_base_payload(
+        self, rule, operation, res_id, res_name, lines, impact_summary=False
+    ):
         method, path, remote_ip = extract_http_metadata()
         op_labels = {"create": "Creación", "write": "Modificación", "unlink": "Eliminación"}
         label = op_labels.get(operation, operation)
         display = res_name or f"#{res_id}"
+        user_name = self.env.user.name or self.env.user.login
+        is_restoring = bool(self.env.context.get("audit_restoring"))
+        narrative = build_narrative_summary(
+            operation=operation,
+            origin="crud",
+            user_name=user_name,
+            model_name=self._name,
+            res_id=res_id,
+            res_name=res_name,
+            lines=lines,
+            http_method=method,
+            http_path=path,
+            is_restoring=is_restoring,
+        )
         return {
             "name": f"{label} en {self._name}: {display}",
             "user_id": self.env.uid,
@@ -57,6 +75,8 @@ class BaseModelAuditHook(models.AbstractModel):
             "http_method": method,
             "http_path": path,
             "remote_ip": remote_ip,
+            "narrative_summary": narrative,
+            "impact_summary": impact_summary or False,
             "line_ids": [Command.create(line) for line in lines],
         }
 
@@ -158,9 +178,11 @@ class BaseModelAuditHook(models.AbstractModel):
                             "new_value": new_txt,
                         })
                 if lines:
+                    changed_fnames = [ln["field_name"] for ln in lines]
+                    impact = detect_relational_impact(rec, "write", changed_fields=changed_fnames)
                     payloads.append(
                         self._audit_build_base_payload(
-                            rule, "write", rec.id, rec.display_name, lines
+                            rule, "write", rec.id, rec.display_name, lines, impact_summary=impact
                         )
                     )
             self._audit_dispatch_payloads(rule, payloads)
@@ -193,7 +215,10 @@ class BaseModelAuditHook(models.AbstractModel):
                             "old_value": val_txt,
                             "new_value": "",
                         })
-                snapshots.append((rec.id, rec.display_name, lines, serialize_record_snapshot(rec)))
+                impact = detect_relational_impact(rec, "unlink")
+                snapshots.append(
+                    (rec.id, rec.display_name, lines, serialize_record_snapshot(rec), impact)
+                )
         except Exception:
             _logger.exception("Error tomando snapshot previo en unlink() de %s.", self._name)
             snapshots = []
@@ -203,9 +228,9 @@ class BaseModelAuditHook(models.AbstractModel):
         if snapshots:
             try:
                 payloads = []
-                for rec_id, res_name, lines, snapshot_json in snapshots:
+                for rec_id, res_name, lines, snapshot_json, impact in snapshots:
                     payload = self._audit_build_base_payload(
-                        rule, "unlink", rec_id, res_name, lines
+                        rule, "unlink", rec_id, res_name, lines, impact_summary=impact
                     )
                     payload["snapshot_json"] = snapshot_json
                     payloads.append(payload)

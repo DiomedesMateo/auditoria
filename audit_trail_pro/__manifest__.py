@@ -1,6 +1,6 @@
 {
     "name": "Audit Trail Pro",
-    "version": "19.0.1.1.0",
+    "version": "19.0.1.2.0",
     "category": "Technical",
     "summary": "Auditoría CRUD y de reglas de automatización con persistencia ante rollback SQL",
     "description": """
@@ -27,9 +27,11 @@ Módulo de auditoría integral para Odoo 19.0+e (Odoo.sh / On-Premise):
         "security/ir.model.access.csv",
         "data/ir_cron.xml",
         "views/audit_rule_views.xml",
+        "views/audit_record_views.xml",
         "views/audit_log_views.xml",
         "views/base_automation_views.xml",
         "views/audit_menus.xml",
+        "data/audit_migration.xml",
     ],
     "installable": True,
     "application": True,
