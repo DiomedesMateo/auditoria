@@ -1,6 +1,8 @@
 from odoo import api, fields, models
 from odoo.exceptions import UserError
 
+from .audit_transaction import classify_functional_area, classify_severity
+
 
 class AuditRecord(models.Model):
     """Expediente único de auditoría por registro (agrupa todos sus movimientos)."""
@@ -62,6 +64,28 @@ class AuditRecord(models.Model):
     )
     last_narrative = fields.Text(string="Resumen del Último Evento", readonly=True)
     last_impact = fields.Text(string="Último Impacto Detectado", readonly=True)
+    last_severity = fields.Selection(
+        selection=[
+            ("low", "Baja"),
+            ("medium", "Media"),
+            ("high", "Alta"),
+            ("critical", "Crítica"),
+        ],
+        string="Severidad",
+        readonly=True,
+        index=True,
+    )
+    last_log_id = fields.Many2one(
+        comodel_name="audit.log",
+        string="Último Evento",
+        ondelete="set null",
+        readonly=True,
+    )
+    formal_report_html = fields.Html(
+        string="Informe formal del último evento",
+        compute="_compute_formal_report_html",
+        sanitize=False,
+    )
     log_ids = fields.One2many(
         comodel_name="audit.log",
         inverse_name="record_id",
@@ -95,6 +119,10 @@ class AuditRecord(models.Model):
                 and unlink_log.snapshot_json
                 and not unlink_log.is_restored
             )
+
+    def _compute_formal_report_html(self):
+        for rec in self:
+            rec.formal_report_html = rec.last_log_id.formal_report_html if rec.last_log_id else False
 
     def _compute_event_counts(self):
         for rec in self:
@@ -188,6 +216,8 @@ class AuditRecord(models.Model):
             "last_operation": log.operation,
             "last_transaction_state": log.transaction_state,
             "last_narrative": log.narrative_summary or log.name,
+            "last_log_id": log.id,
+            "last_severity": log.severity,
         }
         if not self.first_event_date:
             vals["first_event_date"] = log.event_date or fields.Datetime.now()
@@ -268,8 +298,29 @@ class AuditRecord(models.Model):
             raise UserError("No hay ningún evento de eliminación restaurable en este expediente.")
         return self.last_unlink_log_id.action_restore_record()
 
+    def action_print_formal_report(self):
+        self.ensure_one()
+        if not self.last_log_id:
+            raise UserError("Este expediente aún no tiene eventos registrados.")
+        return self.last_log_id.action_print_formal_report()
+
     @api.model
     def _backfill_orphan_logs(self):
+        all_missing_area = self.env["audit.log"].sudo().search(
+            [("functional_area", "=", False)]
+        )
+        for log in all_missing_area:
+            changed = log.line_ids.mapped("field_name")
+            log.sudo().with_context(audit_internal_write=True, skip_audit=True).write({
+                "functional_area": classify_functional_area(log.model_name),
+                "severity": classify_severity(
+                    log.operation,
+                    log.model_name,
+                    transaction_state=log.transaction_state,
+                    changed_fields=changed,
+                ),
+            })
+
         orphans = self.env["audit.log"].sudo().search(
             [("record_id", "=", False), ("model_name", "!=", False), ("res_id", ">", 0)],
             order="event_date asc, id asc",
@@ -289,3 +340,13 @@ class AuditRecord(models.Model):
                 dossier._sync_from_log(log)
                 if log.is_restored and log.restored_res_id:
                     dossier._register_restored_id(log.restored_res_id)
+
+        dossiers_without_last = self.sudo().search([("last_log_id", "=", False)])
+        for dossier in dossiers_without_last:
+            latest = self.env["audit.log"].sudo().search(
+                [("record_id", "=", dossier.id)],
+                order="event_date desc, id desc",
+                limit=1,
+            )
+            if latest:
+                dossier._sync_from_log(latest)

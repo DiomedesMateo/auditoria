@@ -5,6 +5,8 @@ from odoo import SUPERUSER_ID, Command, api, models
 from .audit_transaction import (
     FORBIDDEN_MODELS,
     build_narrative_summary,
+    classify_functional_area,
+    classify_severity,
     detect_relational_impact,
     enqueue_autonomous_log,
     extract_http_metadata,
@@ -77,6 +79,13 @@ class BaseModelAuditHook(models.AbstractModel):
             "remote_ip": remote_ip,
             "narrative_summary": narrative,
             "impact_summary": impact_summary or False,
+            "functional_area": classify_functional_area(self._name),
+            "severity": classify_severity(
+                operation,
+                self._name,
+                transaction_state="committed",
+                changed_fields=[ln["field_name"] for ln in lines],
+            ),
             "line_ids": [Command.create(line) for line in lines],
         }
 

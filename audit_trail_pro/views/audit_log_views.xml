@@ -10,11 +10,17 @@
                 <field name="event_date"/>
                 <field name="origin" widget="badge"/>
                 <field name="operation" widget="badge"/>
+                <field name="severity" widget="badge"
+                       decoration-danger="severity == 'critical'"
+                       decoration-warning="severity == 'high'"
+                       decoration-info="severity == 'medium'"
+                       decoration-muted="severity == 'low'"/>
                 <field name="transaction_state" widget="badge"
                        decoration-success="transaction_state == 'committed'"
                        decoration-warning="transaction_state == 'rolled_back'"
                        decoration-danger="transaction_state == 'error'"/>
                 <field name="model_name"/>
+                <field name="functional_area" optional="show"/>
                 <field name="record_id" optional="show"/>
                 <field name="res_name"/>
                 <field name="res_id" optional="show"/>
@@ -40,6 +46,11 @@
                             groups="audit_trail_pro.group_audit_manager"
                             invisible="operation != 'unlink' or not snapshot_json or is_restored"
                             confirm="¿Deseas restaurar este registro eliminado? Se creará un nuevo registro con los valores guardados antes de la eliminación."/>
+                    <button name="action_print_formal_report"
+                            string="Imprimir informe formal"
+                            type="object"
+                            class="btn-secondary"
+                            icon="fa-print"/>
                 </header>
                 <sheet>
                     <div class="oe_button_box" name="button_box">
@@ -59,47 +70,9 @@
                             <field name="name"/>
                         </h1>
                     </div>
-                    <group>
-                        <group string="Evento">
-                            <field name="event_date"/>
-                            <field name="origin"/>
-                            <field name="operation"/>
-                            <field name="transaction_state"/>
-                            <field name="user_id"/>
-                            <field name="company_id" groups="base.group_multi_company"/>
-                        </group>
-                        <group string="Objetivo y Contexto">
-                            <field name="record_id" invisible="not record_id"/>
-                            <field name="model_id"/>
-                            <field name="model_name"/>
-                            <field name="res_id"/>
-                            <field name="res_name"/>
-                            <field name="res_ids_text" invisible="not res_ids_text"/>
-                            <field name="rule_id" invisible="not rule_id"/>
-                            <field name="automation_id" invisible="not automation_id"/>
-                            <field name="duration_ms" invisible="origin != 'automation'"/>
-                        </group>
-                    </group>
-                    <group string="Qué ocurrió y quién lo causó">
-                        <field name="narrative_summary" nolabel="1" colspan="2"/>
-                    </group>
-                    <group string="Impacto en otros registros" invisible="not impact_summary">
-                        <field name="impact_summary" nolabel="1" colspan="2"/>
-                    </group>
-                    <group string="Información HTTP" invisible="not http_path and not remote_ip">
-                        <field name="http_method"/>
-                        <field name="http_path"/>
-                        <field name="remote_ip"/>
-                    </group>
-                    <group string="Detalle de Error / Rollback" invisible="not error_type and not error_message">
-                        <field name="error_type" invisible="not error_type"/>
-                        <field name="error_message"/>
-                    </group>
-                    <group string="Restauración" invisible="not is_restored">
-                        <field name="restored_res_id"/>
-                        <field name="restored_date"/>
-                        <field name="restored_by_id"/>
-                    </group>
+                    <div class="mb-3">
+                        <field name="formal_report_html" widget="html" readonly="1" nolabel="1"/>
+                    </div>
                     <notebook>
                         <page name="field_changes" string="Detalle de Cambios" invisible="origin == 'automation' and not line_ids">
                             <field name="line_ids" readonly="1">
@@ -111,6 +84,45 @@
                                     <field name="new_value"/>
                                 </list>
                             </field>
+                        </page>
+                        <page name="technical_info" string="Datos Técnicos">
+                            <group>
+                                <group string="Evento">
+                                    <field name="event_date"/>
+                                    <field name="origin"/>
+                                    <field name="operation"/>
+                                    <field name="severity"/>
+                                    <field name="functional_area"/>
+                                    <field name="transaction_state"/>
+                                    <field name="user_id"/>
+                                    <field name="company_id" groups="base.group_multi_company"/>
+                                </group>
+                                <group string="Objetivo y Contexto">
+                                    <field name="record_id" invisible="not record_id"/>
+                                    <field name="model_id"/>
+                                    <field name="model_name"/>
+                                    <field name="res_id"/>
+                                    <field name="res_name"/>
+                                    <field name="res_ids_text" invisible="not res_ids_text"/>
+                                    <field name="rule_id" invisible="not rule_id"/>
+                                    <field name="automation_id" invisible="not automation_id"/>
+                                    <field name="duration_ms" invisible="origin != 'automation'"/>
+                                </group>
+                            </group>
+                            <group string="Información HTTP" invisible="not http_path and not remote_ip">
+                                <field name="http_method"/>
+                                <field name="http_path"/>
+                                <field name="remote_ip"/>
+                            </group>
+                            <group string="Detalle de Error / Rollback" invisible="not error_type and not error_message">
+                                <field name="error_type" invisible="not error_type"/>
+                                <field name="error_message"/>
+                            </group>
+                            <group string="Restauración" invisible="not is_restored">
+                                <field name="restored_res_id"/>
+                                <field name="restored_date"/>
+                                <field name="restored_by_id"/>
+                            </group>
                         </page>
                     </notebook>
                 </sheet>
@@ -142,9 +154,13 @@
                 <separator/>
                 <filter name="filter_restorable" string="Eliminados restaurables" domain="[('operation', '=', 'unlink'), ('snapshot_json', '!=', False), ('is_restored', '=', False)]"/>
                 <filter name="filter_restored" string="Restaurados" domain="[('is_restored', '=', True)]"/>
+                <separator/>
+                <filter name="filter_critical" string="Severidad Crítica" domain="[('severity', '=', 'critical')]"/>
+                <filter name="filter_high" string="Severidad Alta" domain="[('severity', '=', 'high')]"/>
                 <group>
                     <filter name="group_origin" string="Origen" context="{'group_by': 'origin'}"/>
                     <filter name="group_operation" string="Operación" context="{'group_by': 'operation'}"/>
+                    <filter name="group_severity" string="Severidad" context="{'group_by': 'severity'}"/>
                     <filter name="group_state" string="Estado de transacción" context="{'group_by': 'transaction_state'}"/>
                     <filter name="group_model" string="Modelo" context="{'group_by': 'model_name'}"/>
                     <filter name="group_user" string="Usuario" context="{'group_by': 'user_id'}"/>

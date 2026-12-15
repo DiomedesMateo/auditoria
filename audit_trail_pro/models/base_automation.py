@@ -5,6 +5,8 @@ from odoo import fields, models
 
 from .audit_transaction import (
     build_narrative_summary,
+    classify_functional_area,
+    classify_severity,
     enqueue_autonomous_log,
     extract_http_metadata,
 )
@@ -99,6 +101,8 @@ class BaseAutomationAudit(models.Model):
             "http_path": path,
             "remote_ip": remote_ip,
             "narrative_summary": narrative,
+            "functional_area": classify_functional_area(model_name),
+            "severity": classify_severity("automation", model_name, transaction_state=state),
         }
 
     def _process(self, records, domain_post=None):

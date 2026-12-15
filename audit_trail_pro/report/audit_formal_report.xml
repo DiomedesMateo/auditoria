@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="action_report_audit_log_formal" model="ir.actions.report">
+        <field name="name">Informe Formal de Auditoría</field>
+        <field name="model">audit.log</field>
+        <field name="report_type">qweb-pdf</field>
+        <field name="report_name">audit_trail_pro.report_audit_log_formal</field>
+        <field name="report_file">audit_trail_pro.report_audit_log_formal</field>
+        <field name="print_report_name">'Informe_Auditoria_Folio_%s' % (object.id)</field>
+    </record>
+
+    <template id="report_audit_log_formal">
+        <t t-call="web.html_container">
+            <t t-foreach="docs" t-as="doc">
+                <t t-call="web.external_layout">
+                    <div class="page">
+                        <h2 class="mb-3">
+                            Informe formal de auditoría · Folio #<t t-out="doc.id"/>
+                        </h2>
+                        <t t-out="doc.formal_report_html"/>
+                    </div>
+                </t>
+            </t>
+        </t>
+    </template>
+</odoo>

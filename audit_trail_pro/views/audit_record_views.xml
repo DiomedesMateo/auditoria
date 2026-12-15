@@ -20,6 +20,11 @@
                 <field name="automation_count" string="Auto." optional="show"/>
                 <field name="rollback_error_count" string="Rollbacks/Err." optional="show"/>
                 <field name="last_operation" widget="badge"/>
+                <field name="last_severity" widget="badge"
+                       decoration-danger="last_severity == 'critical'"
+                       decoration-warning="last_severity == 'high'"
+                       decoration-info="last_severity == 'medium'"
+                       decoration-muted="last_severity == 'low'"/>
                 <field name="last_user_id"/>
                 <field name="last_event_date"/>
             </list>
@@ -39,6 +44,12 @@
                             groups="audit_trail_pro.group_audit_manager"
                             invisible="not can_restore"
                             confirm="¿Deseas restaurar este registro eliminado? Se creará un nuevo registro con los valores guardados antes de la eliminación y quedará enlazado a este mismo expediente."/>
+                    <button name="action_print_formal_report"
+                            string="Imprimir informe formal"
+                            type="object"
+                            class="btn-secondary"
+                            icon="fa-print"
+                            invisible="not last_log_id"/>
                 </header>
                 <sheet>
                     <div class="oe_button_box" name="button_box">
@@ -85,34 +96,15 @@
                     <field name="can_restore" invisible="1"/>
                     <field name="record_state" invisible="1"/>
                     <field name="last_impact" invisible="1"/>
+                    <field name="last_log_id" invisible="1"/>
                     <div class="oe_title">
                         <h1>
                             <field name="name"/>
                         </h1>
                     </div>
-                    <group>
-                        <group string="Identificación del Registro">
-                            <field name="model_id"/>
-                            <field name="model_name"/>
-                            <field name="res_id"/>
-                            <field name="previous_res_ids" invisible="not previous_res_ids"/>
-                            <field name="res_name"/>
-                        </group>
-                        <group string="Estado y Actividad">
-                            <field name="record_state"/>
-                            <field name="first_event_date"/>
-                            <field name="last_event_date"/>
-                            <field name="last_user_id"/>
-                            <field name="last_operation"/>
-                            <field name="last_transaction_state"/>
-                        </group>
-                    </group>
-                    <group string="Qué ocurrió y quién lo causó (Último evento)">
-                        <field name="last_narrative" nolabel="1" colspan="2"/>
-                    </group>
-                    <group string="Impacto en otros registros" invisible="not last_impact">
-                        <field name="last_impact" nolabel="1" colspan="2"/>
-                    </group>
+                    <div class="mb-3" invisible="not last_log_id">
+                        <field name="formal_report_html" widget="html" readonly="1" nolabel="1"/>
+                    </div>
                     <notebook>
                         <page name="timeline" string="Línea de Tiempo Completa">
                             <field name="log_ids" readonly="1">
@@ -122,16 +114,41 @@
                                     <field name="event_date"/>
                                     <field name="origin" widget="badge"/>
                                     <field name="operation" widget="badge"/>
+                                    <field name="severity" widget="badge"
+                                           decoration-danger="severity == 'critical'"
+                                           decoration-warning="severity == 'high'"
+                                           decoration-info="severity == 'medium'"
+                                           decoration-muted="severity == 'low'"/>
                                     <field name="transaction_state" widget="badge"
                                            decoration-success="transaction_state == 'committed'"
                                            decoration-warning="transaction_state == 'rolled_back'"
                                            decoration-danger="transaction_state == 'error'"/>
                                     <field name="user_id"/>
                                     <field name="automation_id" optional="show"/>
-                                    <field name="narrative_summary" string="Qué ocurrió"/>
+                                    <field name="narrative_summary" string="Resumen"/>
                                     <field name="impact_summary" string="Impacto" optional="show"/>
                                 </list>
                             </field>
+                        </page>
+                        <page name="dossier_info" string="Datos del Expediente">
+                            <group>
+                                <group string="Identificación del Registro">
+                                    <field name="model_id"/>
+                                    <field name="model_name"/>
+                                    <field name="res_id"/>
+                                    <field name="previous_res_ids" invisible="not previous_res_ids"/>
+                                    <field name="res_name"/>
+                                </group>
+                                <group string="Estado y Actividad">
+                                    <field name="record_state"/>
+                                    <field name="last_severity"/>
+                                    <field name="first_event_date"/>
+                                    <field name="last_event_date"/>
+                                    <field name="last_user_id"/>
+                                    <field name="last_operation"/>
+                                    <field name="last_transaction_state"/>
+                                </group>
+                            </group>
                         </page>
                     </notebook>
                 </sheet>
@@ -155,9 +172,11 @@
                 <separator/>
                 <filter name="filter_with_errors" string="Con Rollbacks o Errores" domain="[('last_transaction_state', 'in', ('rolled_back', 'error'))]"/>
                 <filter name="filter_with_impact" string="Con impacto en otros registros" domain="[('last_impact', '!=', False)]"/>
+                <filter name="filter_critical" string="Severidad Crítica" domain="[('last_severity', '=', 'critical')]"/>
                 <group>
                     <filter name="group_model" string="Modelo" context="{'group_by': 'model_name'}"/>
                     <filter name="group_state" string="Estado" context="{'group_by': 'record_state'}"/>
+                    <filter name="group_severity" string="Severidad" context="{'group_by': 'last_severity'}"/>
                     <filter name="group_user" string="Último Usuario" context="{'group_by': 'last_user_id'}"/>
                     <filter name="group_date" string="Último Evento" context="{'group_by': 'last_event_date:day'}"/>
                 </group>

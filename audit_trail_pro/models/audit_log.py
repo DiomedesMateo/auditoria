@@ -4,7 +4,12 @@ from datetime import timedelta
 from odoo import Command, api, fields, models
 from odoo.exceptions import AccessError, UserError
 
-from .audit_transaction import SNAPSHOT_SKIP_FIELDS
+from .audit_transaction import (
+    SNAPSHOT_SKIP_FIELDS,
+    classify_functional_area,
+    classify_severity,
+    render_formal_audit_report_html,
+)
 
 
 class AuditLog(models.Model):
@@ -124,11 +129,65 @@ class AuditLog(models.Model):
         string="Impacto en otros registros",
         readonly=True,
     )
+    severity = fields.Selection(
+        selection=[
+            ("low", "Baja"),
+            ("medium", "Media"),
+            ("high", "Alta"),
+            ("critical", "Crítica"),
+        ],
+        string="Severidad",
+        default="medium",
+        required=True,
+        index=True,
+        readonly=True,
+    )
+    functional_area = fields.Char(
+        string="Área funcional",
+        readonly=True,
+    )
+    formal_report_html = fields.Html(
+        string="Informe formal de auditoría",
+        compute="_compute_formal_report_html",
+        sanitize=False,
+    )
+
+    def _compute_formal_report_html(self):
+        for log in self:
+            live_exists = False
+            model_label = log.model_id.name or log.model_name
+            if log.model_name and log.model_name in self.env:
+                model_obj = self.env[log.model_name].sudo()
+                model_label = log.model_id.name or model_obj._description or log.model_name
+                if log.res_id:
+                    try:
+                        live_exists = bool(model_obj.browse(log.res_id).exists())
+                    except Exception:
+                        live_exists = False
+            log.formal_report_html = render_formal_audit_report_html(
+                log,
+                live_exists=live_exists,
+                model_label=model_label,
+            )
 
     @api.model_create_multi
     def create(self, vals_list):
         RecordModel = self.env["audit.record"].sudo()
         for vals in vals_list:
+            if not vals.get("functional_area"):
+                vals["functional_area"] = classify_functional_area(vals.get("model_name"))
+            if not vals.get("severity"):
+                changed = [
+                    cmd[2]["field_name"]
+                    for cmd in (vals.get("line_ids") or [])
+                    if isinstance(cmd, (list, tuple)) and len(cmd) == 3 and isinstance(cmd[2], dict)
+                ]
+                vals["severity"] = classify_severity(
+                    vals.get("operation"),
+                    vals.get("model_name"),
+                    transaction_state=vals.get("transaction_state") or "committed",
+                    changed_fields=changed,
+                )
             if not vals.get("record_id") and vals.get("model_name") and vals.get("res_id"):
                 dossier = RecordModel._find_or_create_for_log(vals)
                 if dossier:
@@ -252,3 +311,7 @@ class AuditLog(models.Model):
             "view_mode": "form",
             "target": "current",
         }
+
+    def action_print_formal_report(self):
+        self.ensure_one()
+        return self.env.ref("audit_trail_pro.action_report_audit_log_formal").report_action(self)

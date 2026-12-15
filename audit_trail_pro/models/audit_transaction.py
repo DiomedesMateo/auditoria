@@ -1,3 +1,4 @@
+import html
 import json
 import logging
 from odoo import SUPERUSER_ID, api, fields
@@ -309,6 +310,350 @@ def detect_relational_impact(record, operation, changed_fields=None):
     if not findings:
         return False
     return "Registros relacionados afectados:\n" + "\n".join(findings)
+
+
+_SPANISH_WEEKDAYS = (
+    "lunes",
+    "martes",
+    "miércoles",
+    "jueves",
+    "viernes",
+    "sábado",
+    "domingo",
+)
+_SPANISH_MONTHS = (
+    "",
+    "enero",
+    "febrero",
+    "marzo",
+    "abril",
+    "mayo",
+    "junio",
+    "julio",
+    "agosto",
+    "septiembre",
+    "octubre",
+    "noviembre",
+    "diciembre",
+)
+
+_CRITICAL_MODELS = frozenset({
+    "account.move",
+    "account.payment",
+    "res.users",
+    "res.groups",
+    "ir.rule",
+    "stock.quant",
+})
+_HIGH_MODELS = frozenset({
+    "sale.order",
+    "purchase.order",
+    "stock.picking",
+    "hr.employee",
+    "pos.order",
+})
+_CRITICAL_FIELDS = frozenset({
+    "state",
+    "payment_state",
+    "amount_total",
+    "amount_untaxed",
+    "price_unit",
+    "price_subtotal",
+    "credit_limit",
+    "debit",
+    "credit",
+    "balance",
+    "account_id",
+    "journal_id",
+    "group_ids",
+    "active",
+})
+_MONETARY_KEYWORDS = (
+    "amount",
+    "price",
+    "cost",
+    "total",
+    "subtotal",
+    "credit",
+    "debit",
+    "balance",
+    "tax",
+    "discount",
+    "salary",
+    "wage",
+)
+
+
+def classify_functional_area(model_name):
+    """Clasifica el modelo técnico en un área funcional legible en español."""
+    m = model_name or ""
+    if m.startswith("account."):
+        return "Contabilidad y Finanzas"
+    if m.startswith(("sale.", "crm.")):
+        return "Ventas y CRM"
+    if m.startswith("purchase."):
+        return "Compras"
+    if m.startswith(("stock.", "mrp.")):
+        return "Inventario y Logística"
+    if m.startswith("pos."):
+        return "Punto de Venta"
+    if m.startswith("hr."):
+        return "Recursos Humanos"
+    if m in ("res.users", "res.groups", "base.automation") or m.startswith("ir."):
+        return "Configuración y Seguridad"
+    if m == "res.partner":
+        return "Contactos y Relaciones Comerciales"
+    if m.startswith("x_consignment"):
+        return "Consignación y Operaciones"
+    return "Operaciones Generales"
+
+
+def classify_severity(operation, model_name, transaction_state="committed", changed_fields=None):
+    """Determina la severidad (low, medium, high, critical) del evento de auditoría."""
+    m = model_name or ""
+    fields_set = set(changed_fields or [])
+    if (
+        operation == "unlink"
+        or transaction_state in ("rolled_back", "error")
+        or m in _CRITICAL_MODELS
+        or bool(fields_set & _CRITICAL_FIELDS)
+    ):
+        return "critical"
+    if operation == "automation" or m in _HIGH_MODELS or m.startswith("x_consignment"):
+        return "high"
+    if operation == "write":
+        return "medium"
+    return "low"
+
+
+def detect_monetary_fields(lines):
+    """Devuelve las etiquetas de campos monetarios o de precios/importes modificados."""
+    monetary = []
+    for line in lines or []:
+        if isinstance(line, dict):
+            fname = line.get("field_name") or ""
+            ftype = line.get("field_type") or ""
+            fdesc = line.get("field_description") or fname
+        else:
+            fname = line.field_name or ""
+            ftype = line.field_type or ""
+            fdesc = line.field_description or fname
+        low = fname.lower()
+        if ftype == "monetary" or any(kw in low for kw in _MONETARY_KEYWORDS):
+            monetary.append(f"{fdesc} ({fname})")
+    return monetary
+
+
+def format_spanish_full_datetime(dt):
+    """Devuelve (fecha_larga, hora_utc, fecha_corta_utc) sin depender de locale del SO."""
+    if not dt:
+        dt = fields.Datetime.now()
+    if isinstance(dt, str):
+        dt = fields.Datetime.to_datetime(dt)
+    weekday = _SPANISH_WEEKDAYS[dt.weekday()]
+    month = _SPANISH_MONTHS[dt.month]
+    long_date = f"{weekday} {dt.day} de {month} de {dt.year}"
+    time_utc = dt.strftime("%H:%M:%S horas (UTC)")
+    short_utc = dt.strftime("%d/%m/%Y %H:%M:%S UTC")
+    return long_date, time_utc, short_utc
+
+
+def render_formal_audit_report_html(log, live_exists=False, model_label=None):
+    """Genera el HTML estructurado de 4 secciones del Informe Formal de Auditoría."""
+    esc = html.escape
+    long_date, time_utc, short_utc = format_spanish_full_datetime(log.event_date)
+
+    op_meta = {
+        "create": ("Creación de Registro", "creación", "text-bg-success"),
+        "write": ("Modificación de Registro", "modificación", "text-bg-warning"),
+        "unlink": ("Eliminación de Registro", "eliminación", "text-bg-danger"),
+        "automation": ("Ejecución de Automatización", "automatización", "text-bg-info"),
+    }
+    op_badge_lbl, op_verb, op_badge_cls = op_meta.get(
+        log.operation, ("Operación Auditada", log.operation or "operación", "text-bg-secondary")
+    )
+
+    sev_meta = {
+        "critical": ("Crítica", "text-bg-danger"),
+        "high": ("Alta", "text-bg-warning"),
+        "medium": ("Media", "text-bg-info"),
+        "low": ("Baja", "text-bg-secondary"),
+    }
+    sev_lbl, sev_badge_cls = sev_meta.get(log.severity or "medium", ("Media", "text-bg-info"))
+
+    user_name = esc(log.user_id.name if log.user_id else "Sistema")
+    user_login = esc(log.user_id.login if log.user_id and log.user_id.login else "system")
+    company_name = esc(log.company_id.name if log.company_id else "Compañía principal")
+    res_name = esc(log.res_name or f"#{log.res_id}")
+    model_tech = esc(log.model_name or "")
+    model_lbl = esc(model_label or log.model_id.name or log.model_name or "Registro")
+    area = esc(log.functional_area or classify_functional_area(log.model_name))
+
+    trigger_note = ""
+    if log.origin == "automation":
+        auto_name = esc(log.automation_name or (log.automation_id.name if log.automation_id else "Regla"))
+        trigger_note = (
+            f" mediante la regla de automatización «<strong>{auto_name}</strong>» "
+            f"(duración: {log.duration_ms:.2f} ms)"
+        )
+    elif log.http_method and log.http_path:
+        trigger_note = f" desde la petición <code>{esc(log.http_method)} {esc(log.http_path)}</code>"
+
+    tx_badge_html = ""
+    if log.transaction_state == "rolled_back":
+        tx_badge_html = '<span class="badge rounded-pill text-bg-warning">Transacción Revertida (ROLLBACK)</span>'
+    elif log.transaction_state == "error":
+        tx_badge_html = '<span class="badge rounded-pill text-bg-danger">Error / Rollback SQL</span>'
+
+    # Sección 1
+    sec1 = (
+        f"<p class=\"mb-3\"><strong>1. Constancia del evento y responsable:</strong> "
+        f"Se deja constancia formal de que el día <strong>{esc(long_date)}</strong>, a las <strong>{esc(time_utc)}</strong>, "
+        f"el usuario <strong>{user_name}</strong> (identificado en el sistema con el acceso <code>{user_login}</code>), "
+        f"actuando dentro de la compañía <strong>{company_name}</strong>, ejecutó una operación de "
+        f"<strong>{esc(op_verb)}</strong> sobre el registro «<strong>{res_name}</strong>» "
+        f"(identificador interno <strong>#{log.res_id}</strong>), perteneciente al modelo "
+        f"<strong>{model_lbl}</strong> (<code>{model_tech}</code>), clasificado dentro del área funcional de "
+        f"<strong>{area}</strong>{trigger_note}.</p>"
+    )
+
+    # Sección 2
+    if log.operation == "unlink":
+        if log.is_restored and log.restored_res_id:
+            status_txt = (
+                f"El registro original «<strong>{res_name}</strong>» (ID #{log.res_id}) fue eliminado en este evento, "
+                f"pero posteriormente fue <strong>restaurado</strong> el "
+                f"{esc(format_spanish_full_datetime(log.restored_date)[2])} con el nuevo identificador "
+                f"<strong>#{log.restored_res_id}</strong>."
+            )
+        else:
+            status_txt = (
+                f"Al momento de consultar este informe, el registro original «<strong>{res_name}</strong>» "
+                f"(ID #{log.res_id}) <strong>ya no se encuentra presente en la base de datos</strong>, "
+                f"quedando disponible su snapshot de restauración para administradores autorizados."
+            )
+    elif live_exists:
+        status_txt = (
+            f"Al momento de consultar este informe, el registro «<strong>{res_name}</strong>» "
+            f"(ID #{log.res_id}) <strong>continúa activo y vigente</strong> en la base de datos."
+        )
+    else:
+        status_txt = (
+            f"Al momento de consultar este informe, el registro original «<strong>{res_name}</strong>» "
+            f"(ID #{log.res_id}) <strong>ya no se encuentra presente en la base de datos</strong>, "
+            f"lo cual indica que fue eliminado en una operación posterior a la fecha de este evento."
+        )
+    sec2 = f"<p class=\"mb-3\"><strong>2. Situación y contexto del registro afectado:</strong> {status_txt}</p>"
+
+    # Sección 3
+    lines = log.line_ids
+    if log.origin == "automation":
+        affected = esc(log.res_ids_text or str(log.res_id))
+        err_html = ""
+        if log.error_message:
+            first_line = esc((log.error_message or "").splitlines()[0])
+            err_html = (
+                f"<li class=\"text-danger\">Error capturado ({esc(log.error_type or 'Error')}): "
+                f"<code>{first_line}</code></li>"
+            )
+        sec3 = (
+            f"<div class=\"mb-3\"><strong>3. Relación detallada de las acciones y cambios realizados:</strong> "
+            f"Se ejecutó la automatización «<strong>{esc(log.automation_name or 'Automatización')}</strong>» "
+            f"sobre los IDs afectados (<code>{affected}</code>), completando la llamada en "
+            f"<strong>{log.duration_ms:.2f} ms</strong>."
+            f"<ol class=\"mt-2 mb-0 ps-4\">"
+            f"<li>Estado final de la transacción SQL: <strong>{esc(dict(log._fields['transaction_state'].selection).get(log.transaction_state, log.transaction_state))}</strong>.</li>"
+            f"{err_html}</ol></div>"
+        )
+    elif lines:
+        items_html = []
+        for ln in lines:
+            lbl = esc(ln.field_description or ln.field_name)
+            fname = esc(ln.field_name)
+            old_v = esc(ln.old_value or "vacío")
+            new_v = esc(ln.new_value or "vacío")
+            if log.operation == "write":
+                items_html.append(
+                    f"<li>En el campo <strong>{lbl}</strong> (<code>{fname}</code>), el usuario cambió el valor anterior "
+                    f"«<strong>{old_v}</strong>» por el nuevo valor «<strong>{new_v}</strong>».</li>"
+                )
+            elif log.operation == "create":
+                items_html.append(
+                    f"<li>En el campo <strong>{lbl}</strong> (<code>{fname}</code>), se estableció el valor inicial "
+                    f"«<strong>{new_v}</strong>».</li>"
+                )
+            else:
+                items_html.append(
+                    f"<li>En el campo <strong>{lbl}</strong> (<code>{fname}</code>), el valor conservado antes de "
+                    f"la eliminación era «<strong>{old_v}</strong>».</li>"
+                )
+        sec3 = (
+            f"<div class=\"mb-3\"><strong>3. Relación detallada de las acciones y cambios realizados:</strong> "
+            f"Durante la ejecución de esta operación el usuario afectó un total de "
+            f"<strong>{len(lines)} campo(s)</strong> del registro, efectuando puntualmente lo siguiente:"
+            f"<ol class=\"mt-2 mb-0 ps-4\">{''.join(items_html)}</ol></div>"
+        )
+    else:
+        sec3 = (
+            f"<p class=\"mb-3\"><strong>3. Relación detallada de las acciones y cambios realizados:</strong> "
+            f"Se registró la operación de <strong>{esc(op_verb)}</strong> sobre el registro sin líneas de detalle "
+            f"adicionales en campos rastreados.</p>"
+        )
+
+    # Sección 4
+    monetary_list = detect_monetary_fields(lines)
+    if monetary_list:
+        mon_txt = (
+            f"Se detectaron alteraciones directas sobre campos catalogados de precio o importe monetario: "
+            f"<strong>{esc(', '.join(monetary_list))}</strong>."
+        )
+    else:
+        mon_txt = (
+            "No se identificaron alteraciones directas sobre campos catalogados de precio o importe monetario "
+            "durante la ejecución de este evento."
+        )
+
+    dt_obj = log.event_date
+    if isinstance(dt_obj, str):
+        dt_obj = fields.Datetime.to_datetime(dt_obj)
+    if dt_obj and 8 <= dt_obj.hour < 18:
+        schedule_txt = "La actividad fue realizada dentro del horario laboral ordinario configurado (08:00–18:00 UTC)."
+    else:
+        schedule_txt = "La actividad fue registrada fuera de la franja horaria ordinaria (08:00–18:00 UTC)."
+
+    impact_extra = ""
+    if log.impact_summary:
+        impact_lines = esc(log.impact_summary).replace("\n", "<br/>")
+        impact_extra = f"<div class=\"mt-2 p-2 border rounded bg-body-tertiary small\">{impact_lines}</div>"
+
+    rollback_extra = ""
+    if log.transaction_state in ("rolled_back", "error"):
+        rollback_extra = (
+            " <strong>Nota de transacción:</strong> la transacción SQL principal fue revertida (ROLLBACK), "
+            "por lo que este evento se conservó mediante el mecanismo de auditoría autónoma."
+        )
+
+    sec4 = (
+        f"<div class=\"mb-0\"><strong>4. Evaluación de impacto y control interno:</strong> "
+        f"De acuerdo con las reglas de auditoría vigentes, este evento ha sido clasificado con un nivel de severidad "
+        f"<strong>{esc(sev_lbl)}</strong> en el área de <strong>{area}</strong>. {mon_txt} {schedule_txt}"
+        f"{rollback_extra}{impact_extra}</div>"
+    )
+
+    return (
+        f"<div class=\"o_audit_formal_report border rounded-3 p-4 bg-view text-body\" "
+        f"style=\"border-top: 4px solid #714B67 !important;\">"
+        f"<div class=\"text-uppercase fw-bold small text-muted mb-2\">"
+        f"INFORME FORMAL DE AUDITORÍA DE ACTIVIDAD &middot; FOLIO #{log.id} &middot; {esc(short_utc)}"
+        f"</div>"
+        f"<div class=\"d-flex flex-wrap gap-2 mb-3\">"
+        f"<span class=\"badge rounded-pill {op_badge_cls}\">{esc(op_badge_lbl)}</span>"
+        f"<span class=\"badge rounded-pill {sev_badge_cls}\">Severidad: {esc(sev_lbl)}</span>"
+        f"{tx_badge_html}"
+        f"</div>"
+        f"{sec1}{sec2}{sec3}{sec4}"
+        f"</div>"
+    )
 
 
 def _flush_buffer(registry, payloads, rolled_back=False):

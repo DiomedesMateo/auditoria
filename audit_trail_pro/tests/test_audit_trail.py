@@ -209,6 +209,16 @@ class TestAuditTrailPro(TransactionCase):
         self.assertTrue(dossier.can_restore)
         for log in dossier.log_ids:
             self.assertTrue(log.narrative_summary, "Cada evento debe tener narrativa explícita.")
+            self.assertTrue(log.functional_area, "Debe clasificar el área funcional.")
+            self.assertTrue(log.severity, "Debe clasificar la severidad.")
+            report_html = log.formal_report_html or ""
+            self.assertIn("1. Constancia del evento y responsable:", report_html)
+            self.assertIn("2. Situación y contexto del registro afectado:", report_html)
+            self.assertIn("3. Relación detallada de las acciones y cambios realizados:", report_html)
+            self.assertIn("4. Evaluación de impacto y control interno:", report_html)
+
+        self.assertEqual(dossier.last_severity, "critical")
+        self.assertIn("INFORME FORMAL DE AUDITORÍA DE ACTIVIDAD", dossier.formal_report_html or "")
 
         dossier.action_restore_record()
         self.assertEqual(dossier.record_state, "restored")
