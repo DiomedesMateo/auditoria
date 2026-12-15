@@ -1,7 +1,10 @@
+import json
 from datetime import timedelta
 
-from odoo import api, fields, models
-from odoo.exceptions import UserError
+from odoo import Command, api, fields, models
+from odoo.exceptions import AccessError, UserError
+
+from .audit_transaction import SNAPSHOT_SKIP_FIELDS
 
 
 class AuditLog(models.Model):
@@ -96,6 +99,16 @@ class AuditLog(models.Model):
         inverse_name="log_id",
         string="Detalle de campos",
     )
+    snapshot_json = fields.Text(string="Snapshot de restauración (JSON)", readonly=True)
+    is_restored = fields.Boolean(string="Restaurado", default=False, readonly=True, index=True)
+    restored_res_id = fields.Integer(string="ID restaurado", readonly=True)
+    restored_date = fields.Datetime(string="Fecha de restauración", readonly=True)
+    restored_by_id = fields.Many2one(
+        comodel_name="res.users",
+        string="Restaurado por",
+        readonly=True,
+        ondelete="set null",
+    )
 
     def write(self, vals):
         if not self.env.context.get("audit_internal_write"):
@@ -122,3 +135,86 @@ class AuditLog(models.Model):
         old_logs = self.sudo().search([("event_date", "<", cutoff)])
         if old_logs:
             old_logs.with_context(audit_allow_purge=True).unlink()
+
+    def _prepare_restore_values(self, target_model, raw_vals):
+        create_vals = {}
+        for fname, val in raw_vals.items():
+            if fname in SNAPSHOT_SKIP_FIELDS or fname not in target_model._fields:
+                continue
+            field = target_model._fields[fname]
+            if not field.store or field.type in ("one2many", "binary"):
+                continue
+            if field.compute and not field.inverse:
+                continue
+            if field.type == "many2one":
+                if val and isinstance(val, int):
+                    if self.env[field.comodel_name].sudo().browse(val).exists():
+                        create_vals[fname] = val
+                elif not val:
+                    create_vals[fname] = False
+            elif field.type == "many2many":
+                if isinstance(val, list) and val:
+                    existing_ids = self.env[field.comodel_name].sudo().browse(val).exists().ids
+                    create_vals[fname] = [Command.set(existing_ids)]
+                else:
+                    create_vals[fname] = [Command.clear()]
+            else:
+                create_vals[fname] = val
+        return create_vals
+
+    def action_restore_record(self):
+        self.ensure_one()
+        if not self.env.user.has_group("audit_trail_pro.group_audit_manager"):
+            raise AccessError(
+                "Solo los Administradores de Auditoría pueden restaurar registros eliminados."
+            )
+        if self.operation != "unlink":
+            raise UserError("Solo se pueden restaurar registros provenientes de una eliminación.")
+        if not self.snapshot_json:
+            raise UserError("Este evento no contiene un snapshot de restauración disponible.")
+        if self.is_restored:
+            raise UserError("Este registro eliminado ya fue restaurado anteriormente.")
+        if not self.model_name or self.model_name not in self.env:
+            raise UserError(f"El modelo '{self.model_name}' no está disponible en este entorno.")
+
+        try:
+            raw_vals = json.loads(self.snapshot_json)
+        except ValueError as exc:
+            raise UserError("El snapshot guardado no tiene un formato JSON válido.") from exc
+
+        target_model = self.env[self.model_name]
+        create_vals = self._prepare_restore_values(target_model, raw_vals)
+        restored = target_model.with_context(audit_restoring=True).create(create_vals)
+
+        self.with_context(audit_internal_write=True).write({
+            "is_restored": True,
+            "restored_res_id": restored.id,
+            "restored_date": fields.Datetime.now(),
+            "restored_by_id": self.env.uid,
+        })
+        return {
+            "type": "ir.actions.act_window",
+            "name": f"Registro restaurado ({self.model_name})",
+            "res_model": self.model_name,
+            "res_id": restored.id,
+            "view_mode": "form",
+            "target": "current",
+        }
+
+    def action_open_restored_record(self):
+        self.ensure_one()
+        if not self.is_restored or not self.restored_res_id:
+            raise UserError("Este registro aún no ha sido restaurado.")
+        if not self.model_name or self.model_name not in self.env:
+            raise UserError(f"El modelo '{self.model_name}' no está disponible.")
+        record = self.env[self.model_name].browse(self.restored_res_id).exists()
+        if not record:
+            raise UserError("El registro restaurado fue eliminado nuevamente y ya no existe.")
+        return {
+            "type": "ir.actions.act_window",
+            "name": record.display_name or self.model_name,
+            "res_model": self.model_name,
+            "res_id": record.id,
+            "view_mode": "form",
+            "target": "current",
+        }

@@ -145,3 +145,41 @@ class TestAuditTrailPro(TransactionCase):
         ]
         self.assertTrue(error_entries, "Debe encolar el error de la automatización.")
         self.assertEqual(error_entries[-1]["error_type"], "UserError")
+
+    def test_05_restore_deleted_record(self):
+        manager_group = self.env.ref("audit_trail_pro.group_audit_manager")
+        self.env.user.write({"group_ids": [(4, manager_group.id)]})
+
+        partner = self.env["res.partner"].create({
+            "name": "Cliente Para Restaurar",
+            "phone": "555-9988",
+            "comment": "Nota importante antes de borrar",
+        })
+        partner_id = partner.id
+        partner.unlink()
+
+        unlink_log = self.env["audit.log"].search(
+            [
+                ("model_name", "=", "res.partner"),
+                ("res_id", "=", partner_id),
+                ("operation", "=", "unlink"),
+            ],
+            limit=1,
+        )
+        self.assertTrue(unlink_log)
+        self.assertTrue(unlink_log.snapshot_json, "Debe guardar el snapshot JSON al eliminar.")
+        self.assertFalse(unlink_log.is_restored)
+
+        action = unlink_log.action_restore_record()
+        self.assertTrue(unlink_log.is_restored)
+        self.assertTrue(unlink_log.restored_res_id)
+        self.assertEqual(action["res_id"], unlink_log.restored_res_id)
+
+        restored_partner = self.env["res.partner"].browse(unlink_log.restored_res_id)
+        self.assertTrue(restored_partner.exists())
+        self.assertEqual(restored_partner.name, "Cliente Para Restaurar")
+        self.assertEqual(restored_partner.phone, "555-9988")
+        self.assertIn("Nota importante antes de borrar", restored_partner.comment or "")
+
+        with self.assertRaises(UserError):
+            unlink_log.action_restore_record()

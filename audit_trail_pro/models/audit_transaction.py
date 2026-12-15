@@ -1,7 +1,18 @@
+import json
 import logging
 from odoo import SUPERUSER_ID, api, fields
 
 _logger = logging.getLogger(__name__)
+
+SNAPSHOT_SKIP_FIELDS = frozenset({
+    "id",
+    "create_uid",
+    "create_date",
+    "write_uid",
+    "write_date",
+    "__last_update",
+    "display_name",
+})
 
 FORBIDDEN_MODELS = frozenset({
     "audit.log",
@@ -76,6 +87,43 @@ def format_field_value(record, field, value):
     if ftype == "date":
         return fields.Date.to_string(value) if not isinstance(value, str) else value
     return str(value)
+
+
+def serialize_record_snapshot(record):
+    """Serializa los campos almacenados escribibles del registro en JSON para restauración."""
+    snapshot = {}
+    for fname, field in record._fields.items():
+        if fname in SNAPSHOT_SKIP_FIELDS or not field.store:
+            continue
+        if field.type in ("one2many", "binary"):
+            continue
+        if field.compute and not field.inverse:
+            continue
+        try:
+            val = record[fname]
+        except Exception:
+            continue
+        ftype = field.type
+        if ftype == "many2one":
+            snapshot[fname] = val.id if val else False
+        elif ftype == "many2many":
+            snapshot[fname] = val.ids
+        elif ftype == "date":
+            snapshot[fname] = fields.Date.to_string(val) if val else False
+        elif ftype == "datetime":
+            snapshot[fname] = fields.Datetime.to_string(val) if val else False
+        elif ftype == "reference":
+            if not val:
+                snapshot[fname] = False
+            elif hasattr(val, "_name") and hasattr(val, "id"):
+                snapshot[fname] = f"{val._name},{val.id}"
+            else:
+                snapshot[fname] = str(val)
+        elif ftype in ("boolean", "integer", "float", "monetary", "json"):
+            snapshot[fname] = val if val is not None else False
+        elif ftype in ("char", "text", "html", "selection"):
+            snapshot[fname] = str(val) if val not in (False, None) else False
+    return json.dumps(snapshot, ensure_ascii=False)
 
 
 def _flush_buffer(registry, payloads, rolled_back=False):

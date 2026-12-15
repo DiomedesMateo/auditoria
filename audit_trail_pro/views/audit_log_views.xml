@@ -19,6 +19,7 @@
                 <field name="res_id" optional="show"/>
                 <field name="automation_id" optional="show"/>
                 <field name="user_id"/>
+                <field name="is_restored" optional="show"/>
                 <field name="duration_ms" optional="hide"/>
                 <field name="company_id" groups="base.group_multi_company" optional="hide"/>
             </list>
@@ -30,7 +31,28 @@
         <field name="model">audit.log</field>
         <field name="arch" type="xml">
             <form string="Registro de Auditoría" create="false" edit="false" delete="false">
+                <header>
+                    <button name="action_restore_record"
+                            string="Restaurar registro"
+                            type="object"
+                            class="btn-primary"
+                            groups="audit_trail_pro.group_audit_manager"
+                            invisible="operation != 'unlink' or not snapshot_json or is_restored"
+                            confirm="¿Deseas restaurar este registro eliminado? Se creará un nuevo registro con los valores guardados antes de la eliminación."/>
+                </header>
                 <sheet>
+                    <div class="oe_button_box" name="button_box">
+                        <button name="action_open_restored_record"
+                                type="object"
+                                class="oe_stat_button"
+                                icon="fa-external-link"
+                                invisible="not is_restored or not restored_res_id">
+                            <span class="o_stat_text">Ver restaurado</span>
+                        </button>
+                    </div>
+                    <widget name="web_ribbon" title="Restaurado" bg_color="text-bg-success" invisible="not is_restored"/>
+                    <field name="is_restored" invisible="1"/>
+                    <field name="snapshot_json" invisible="1"/>
                     <div class="oe_title">
                         <h1>
                             <field name="name"/>
@@ -64,6 +86,11 @@
                     <group string="Detalle de Error / Rollback" invisible="not error_type and not error_message">
                         <field name="error_type" invisible="not error_type"/>
                         <field name="error_message"/>
+                    </group>
+                    <group string="Restauración" invisible="not is_restored">
+                        <field name="restored_res_id"/>
+                        <field name="restored_date"/>
+                        <field name="restored_by_id"/>
                     </group>
                     <notebook>
                         <page name="field_changes" string="Detalle de Cambios" invisible="origin == 'automation' and not line_ids">
@@ -103,6 +130,9 @@
                 <separator/>
                 <filter name="filter_rollback_or_error" string="Revertidos / Errores" domain="[('transaction_state', 'in', ('rolled_back', 'error'))]"/>
                 <filter name="filter_committed" string="Confirmados" domain="[('transaction_state', '=', 'committed')]"/>
+                <separator/>
+                <filter name="filter_restorable" string="Eliminados restaurables" domain="[('operation', '=', 'unlink'), ('snapshot_json', '!=', False), ('is_restored', '=', False)]"/>
+                <filter name="filter_restored" string="Restaurados" domain="[('is_restored', '=', True)]"/>
                 <group>
                     <filter name="group_origin" string="Origen" context="{'group_by': 'origin'}"/>
                     <filter name="group_operation" string="Operación" context="{'group_by': 'operation'}"/>

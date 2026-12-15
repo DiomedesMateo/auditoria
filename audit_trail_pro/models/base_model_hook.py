@@ -7,6 +7,7 @@ from .audit_transaction import (
     enqueue_autonomous_log,
     extract_http_metadata,
     format_field_value,
+    serialize_record_snapshot,
 )
 
 _logger = logging.getLogger(__name__)
@@ -192,7 +193,7 @@ class BaseModelAuditHook(models.AbstractModel):
                             "old_value": val_txt,
                             "new_value": "",
                         })
-                snapshots.append((rec.id, rec.display_name, lines))
+                snapshots.append((rec.id, rec.display_name, lines, serialize_record_snapshot(rec)))
         except Exception:
             _logger.exception("Error tomando snapshot previo en unlink() de %s.", self._name)
             snapshots = []
@@ -201,10 +202,13 @@ class BaseModelAuditHook(models.AbstractModel):
 
         if snapshots:
             try:
-                payloads = [
-                    self._audit_build_base_payload(rule, "unlink", rec_id, res_name, lines)
-                    for rec_id, res_name, lines in snapshots
-                ]
+                payloads = []
+                for rec_id, res_name, lines, snapshot_json in snapshots:
+                    payload = self._audit_build_base_payload(
+                        rule, "unlink", rec_id, res_name, lines
+                    )
+                    payload["snapshot_json"] = snapshot_json
+                    payloads.append(payload)
                 self._audit_dispatch_payloads(rule, payloads)
             except Exception:
                 _logger.exception("Error auditando unlink() en modelo %s.", self._name)
