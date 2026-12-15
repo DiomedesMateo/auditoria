@@ -11,6 +11,8 @@ from .audit_transaction import (
     enqueue_autonomous_log,
     extract_http_metadata,
     format_field_value,
+    is_meaningful_display_value,
+    is_technical_noise_field,
     serialize_record_snapshot,
 )
 
@@ -210,13 +212,15 @@ class BaseModelAuditHook(models.AbstractModel):
             stored_fields = [
                 (fname, field)
                 for fname, field in self._fields.items()
-                if fname not in excluded and field.store
+                if fname not in excluded
+                and field.store
+                and not is_technical_noise_field(fname, field.type)
             ]
             for rec in self:
                 lines = []
                 for fname, field in stored_fields:
                     val_txt = format_field_value(rec, field, rec[fname])
-                    if val_txt:
+                    if is_meaningful_display_value(val_txt):
                         lines.append({
                             "field_name": fname,
                             "field_description": field.string or fname,

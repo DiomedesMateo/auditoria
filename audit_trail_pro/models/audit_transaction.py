@@ -66,7 +66,99 @@ DEFAULT_EXCLUDED_FIELDS = frozenset({
     "__last_update",
 })
 
+TECHNICAL_NOISE_FIELDS = frozenset({
+    "id",
+    "display_name",
+    "complete_name",
+    "create_date",
+    "create_uid",
+    "write_date",
+    "write_uid",
+    "__last_update",
+    "message_bounce",
+    "message_follower_ids",
+    "message_ids",
+    "message_partner_ids",
+    "website_message_ids",
+    "activity_ids",
+    "rating_ids",
+    "properties",
+    "properties_definition",
+    "partner_share",
+    "commercial_partner_id",
+    "commercial_company_name",
+    "color",
+    "tz",
+    "lang",
+    "access_token",
+    "signup_token",
+    "signup_type",
+    "signup_expiration",
+    "has_message",
+    "avatar_128",
+    "image_1920",
+    "image_1024",
+    "image_512",
+    "image_256",
+    "image_128",
+})
+
+_TECHNICAL_NOISE_PREFIXES = (
+    "message_",
+    "activity_",
+    "website_message_",
+    "image_",
+    "avatar_",
+)
+
+_EMPTY_DISPLAY_VALUES = frozenset({"", "False", "None", "#False", "0", "0.0", "No", "vacío"})
+
+_PRIORITY_DISPLAY_FIELDS = (
+    "name",
+    "display_name",
+    "ref",
+    "code",
+    "state",
+    "partner_id",
+    "user_id",
+    "phone",
+    "mobile",
+    "email",
+    "vat",
+    "amount_total",
+    "date",
+    "date_order",
+    "invoice_date",
+    "company_id",
+    "comment",
+)
+
 _MAX_M2M_ITEMS = 25
+
+
+def is_technical_noise_field(fname, field_type=None):
+    """Indica si un campo es técnico/ruidoso y debe omitirse en resúmenes de creación/eliminación."""
+    if not fname:
+        return True
+    if fname in TECHNICAL_NOISE_FIELDS:
+        return True
+    if fname.startswith(_TECHNICAL_NOISE_PREFIXES):
+        return True
+    if field_type in ("properties", "properties_definition", "binary", "one2many"):
+        return True
+    return False
+
+
+def is_meaningful_display_value(val_txt):
+    """Indica si un texto de valor formateado aporta información útil."""
+    if not val_txt:
+        return False
+    txt = str(val_txt).strip()
+    if txt in _EMPTY_DISPLAY_VALUES:
+        return False
+    if txt.startswith("<odoo."):
+        return False
+    return True
 
 
 def extract_http_metadata():
@@ -86,16 +178,22 @@ def extract_http_metadata():
 
 def format_field_value(record, field, value):
     """Convierte un valor ORM en una representación de texto legible para auditoría."""
-    if value is False or value is None:
-        return ""
     ftype = field.type
     if ftype == "boolean":
         return "Sí" if value else "No"
+    if ftype in ("properties", "properties_definition"):
+        return ""
+    if value is False or value is None:
+        return ""
     if ftype == "binary":
         size = len(value) if hasattr(value, "__len__") else 0
         return f"<Binario ({size} bytes)>"
     if ftype == "many2one":
+        if not value:
+            return ""
         if hasattr(value, "id"):
+            if not value.id:
+                return ""
             name = value.display_name or ""
             return f"{name} (#{value.id})" if name else f"#{value.id}"
         return str(value)
@@ -120,6 +218,8 @@ def format_field_value(record, field, value):
         return fields.Datetime.to_string(value) if not isinstance(value, str) else value
     if ftype == "date":
         return fields.Date.to_string(value) if not isinstance(value, str) else value
+    if ftype in ("integer", "float", "monetary"):
+        return str(value) if value is not None and value is not False else ""
     return str(value)
 
 
@@ -458,6 +558,28 @@ def format_spanish_full_datetime(dt):
     return long_date, time_utc, short_utc
 
 
+def _filter_report_lines(lines, operation):
+    """Filtra líneas técnicas/vacías y prioriza los campos de negocio para el informe."""
+    if not lines:
+        return [], 0
+    priority_map = {fname: idx for idx, fname in enumerate(_PRIORITY_DISPLAY_FIELDS)}
+    filtered = []
+    for ln in lines:
+        if operation in ("create", "unlink"):
+            if is_technical_noise_field(ln.field_name, ln.field_type):
+                continue
+            val = ln.new_value if operation == "create" else ln.old_value
+            if not is_meaningful_display_value(val):
+                continue
+        filtered.append(ln)
+    if not filtered and lines:
+        filtered = [ln for ln in lines if not is_technical_noise_field(ln.field_name, ln.field_type)]
+    filtered.sort(key=lambda ln: (priority_map.get(ln.field_name, 999), ln.id))
+    limit = 12 if operation == "write" else 8
+    total = len(filtered)
+    return filtered[:limit], max(0, total - limit)
+
+
 def render_formal_audit_report_html(log, live_exists=False, model_label=None):
     """Genera el HTML estructurado de 4 secciones del Informe Formal de Auditoría."""
     esc = html.escape
@@ -497,7 +619,7 @@ def render_formal_audit_report_html(log, live_exists=False, model_label=None):
             f"(duración: {log.duration_ms:.2f} ms)"
         )
     elif log.http_method and log.http_path:
-        trigger_note = f" desde la petición <code>{esc(log.http_method)} {esc(log.http_path)}</code>"
+        trigger_note = f" <span class=\"text-muted\">(origen: {esc(log.http_method)} {esc(log.http_path)})</span>"
 
     tx_badge_html = ""
     if log.transaction_state == "rolled_back":
@@ -509,11 +631,11 @@ def render_formal_audit_report_html(log, live_exists=False, model_label=None):
     sec1 = (
         f"<p class=\"mb-3\"><strong>1. Constancia del evento y responsable:</strong> "
         f"Se deja constancia formal de que el día <strong>{esc(long_date)}</strong>, a las <strong>{esc(time_utc)}</strong>, "
-        f"el usuario <strong>{user_name}</strong> (identificado en el sistema con el acceso <code>{user_login}</code>), "
+        f"el usuario <strong>{user_name}</strong> <span class=\"text-muted\">(acceso {user_login})</span>, "
         f"actuando dentro de la compañía <strong>{company_name}</strong>, ejecutó una operación de "
         f"<strong>{esc(op_verb)}</strong> sobre el registro «<strong>{res_name}</strong>» "
-        f"(identificador interno <strong>#{log.res_id}</strong>), perteneciente al modelo "
-        f"<strong>{model_lbl}</strong> (<code>{model_tech}</code>), clasificado dentro del área funcional de "
+        f"(ID interno <strong>#{log.res_id}</strong>), perteneciente al modelo "
+        f"<strong>{model_lbl}</strong> <span class=\"text-muted\">({model_tech})</span>, en el área funcional de "
         f"<strong>{area}</strong>{trigger_note}.</p>"
     )
 
@@ -546,7 +668,8 @@ def render_formal_audit_report_html(log, live_exists=False, model_label=None):
     sec2 = f"<p class=\"mb-3\"><strong>2. Situación y contexto del registro afectado:</strong> {status_txt}</p>"
 
     # Sección 3
-    lines = log.line_ids
+    all_lines = log.line_ids
+    shown_lines, omitted_count = _filter_report_lines(all_lines, log.operation)
     if log.origin == "automation":
         affected = esc(log.res_ids_text or str(log.res_id))
         err_html = ""
@@ -554,54 +677,61 @@ def render_formal_audit_report_html(log, live_exists=False, model_label=None):
             first_line = esc((log.error_message or "").splitlines()[0])
             err_html = (
                 f"<li class=\"text-danger\">Error capturado ({esc(log.error_type or 'Error')}): "
-                f"<code>{first_line}</code></li>"
+                f"{first_line}</li>"
             )
         sec3 = (
             f"<div class=\"mb-3\"><strong>3. Relación detallada de las acciones y cambios realizados:</strong> "
             f"Se ejecutó la automatización «<strong>{esc(log.automation_name or 'Automatización')}</strong>» "
-            f"sobre los IDs afectados (<code>{affected}</code>), completando la llamada en "
+            f"sobre los IDs afectados <span class=\"text-muted\">({affected})</span>, completando la llamada en "
             f"<strong>{log.duration_ms:.2f} ms</strong>."
             f"<ol class=\"mt-2 mb-0 ps-4\">"
             f"<li>Estado final de la transacción SQL: <strong>{esc(dict(log._fields['transaction_state'].selection).get(log.transaction_state, log.transaction_state))}</strong>.</li>"
             f"{err_html}</ol></div>"
         )
-    elif lines:
+    elif shown_lines:
         items_html = []
-        for ln in lines:
+        for ln in shown_lines:
             lbl = esc(ln.field_description or ln.field_name)
             fname = esc(ln.field_name)
             old_v = esc(ln.old_value or "vacío")
             new_v = esc(ln.new_value or "vacío")
             if log.operation == "write":
                 items_html.append(
-                    f"<li>En el campo <strong>{lbl}</strong> (<code>{fname}</code>), el usuario cambió el valor anterior "
-                    f"«<strong>{old_v}</strong>» por el nuevo valor «<strong>{new_v}</strong>».</li>"
+                    f"<li class=\"mb-1\">En el campo <strong>{lbl}</strong> <span class=\"text-muted\">({fname})</span>, "
+                    f"el usuario cambió el valor anterior «<strong>{old_v}</strong>» por el nuevo valor "
+                    f"«<strong>{new_v}</strong>».</li>"
                 )
             elif log.operation == "create":
                 items_html.append(
-                    f"<li>En el campo <strong>{lbl}</strong> (<code>{fname}</code>), se estableció el valor inicial "
-                    f"«<strong>{new_v}</strong>».</li>"
+                    f"<li class=\"mb-1\">En el campo <strong>{lbl}</strong> <span class=\"text-muted\">({fname})</span>, "
+                    f"se estableció el valor inicial «<strong>{new_v}</strong>».</li>"
                 )
             else:
                 items_html.append(
-                    f"<li>En el campo <strong>{lbl}</strong> (<code>{fname}</code>), el valor conservado antes de "
-                    f"la eliminación era «<strong>{old_v}</strong>».</li>"
+                    f"<li class=\"mb-1\">En el campo <strong>{lbl}</strong> <span class=\"text-muted\">({fname})</span>, "
+                    f"el valor conservado antes de la eliminación era «<strong>{old_v}</strong>».</li>"
                 )
+        extra_note = ""
+        if omitted_count:
+            extra_note = (
+                f"<div class=\"small text-muted mt-1 ps-3\">… y {omitted_count} campo(s) adicional(es) "
+                f"disponibles en la pestaña <strong>Detalle de Cambios</strong>.</div>"
+            )
+        count_txt = f"{len(shown_lines)} campo(s) principales" if omitted_count else f"{len(shown_lines)} campo(s)"
         sec3 = (
             f"<div class=\"mb-3\"><strong>3. Relación detallada de las acciones y cambios realizados:</strong> "
-            f"Durante la ejecución de esta operación el usuario afectó un total de "
-            f"<strong>{len(lines)} campo(s)</strong> del registro, efectuando puntualmente lo siguiente:"
-            f"<ol class=\"mt-2 mb-0 ps-4\">{''.join(items_html)}</ol></div>"
+            f"Durante la ejecución de esta operación se registraron <strong>{count_txt}</strong>:"
+            f"<ol class=\"mt-2 mb-0 ps-4\">{''.join(items_html)}</ol>{extra_note}</div>"
         )
     else:
         sec3 = (
             f"<p class=\"mb-3\"><strong>3. Relación detallada de las acciones y cambios realizados:</strong> "
-            f"Se registró la operación de <strong>{esc(op_verb)}</strong> sobre el registro sin líneas de detalle "
-            f"adicionales en campos rastreados.</p>"
+            f"Se registró la operación de <strong>{esc(op_verb)}</strong> sobre el registro sin cambios en campos "
+            f"principales de negocio.</p>"
         )
 
     # Sección 4
-    monetary_list = detect_monetary_fields(lines)
+    monetary_list = detect_monetary_fields(shown_lines)
     if monetary_list:
         mon_txt = (
             f"Se detectaron alteraciones directas sobre campos catalogados de precio o importe monetario: "
@@ -641,9 +771,13 @@ def render_formal_audit_report_html(log, live_exists=False, model_label=None):
     )
 
     return (
+        f"<div class=\"mb-2 d-flex justify-content-between align-items-center\">"
+        f"<span class=\"fw-semibold text-body\">Informe formal de auditoría &middot; Folio #{log.id} "
+        f"<span class=\"text-muted fw-normal small ms-1\">4 secciones &middot; listo para imprimir</span></span>"
+        f"</div>"
         f"<div class=\"o_audit_formal_report border rounded-3 p-4 bg-view text-body\" "
-        f"style=\"border-top: 4px solid #714B67 !important;\">"
-        f"<div class=\"text-uppercase fw-bold small text-muted mb-2\">"
+        f"style=\"border-top: 4px solid #714B67 !important; font-size: 13.5px; line-height: 1.65;\">"
+        f"<div class=\"text-uppercase fw-bold small text-muted mb-2\" style=\"letter-spacing: 0.4px;\">"
         f"INFORME FORMAL DE AUDITORÍA DE ACTIVIDAD &middot; FOLIO #{log.id} &middot; {esc(short_utc)}"
         f"</div>"
         f"<div class=\"d-flex flex-wrap gap-2 mb-3\">"

@@ -98,11 +98,12 @@
                     <field name="last_impact" invisible="1"/>
                     <field name="last_log_id" invisible="1"/>
                     <div class="oe_title">
+                        <span class="o_form_label text-muted">Sistema de Auditoría</span>
                         <h1>
                             <field name="name"/>
                         </h1>
                     </div>
-                    <div class="mb-3" invisible="not last_log_id">
+                    <div class="mt-4 mb-3 clearfix" invisible="not last_log_id">
                         <field name="formal_report_html" widget="html" readonly="1" nolabel="1"/>
                     </div>
                     <notebook>
