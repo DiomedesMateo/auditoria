@@ -1,5 +1,0 @@
-id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
-access_sh_sql_audit_log_reader,sh.sql.audit.log.reader,model_sh_sql_audit_log,group_sql_audit_reader,1,0,0,0
-access_sh_sql_audit_log_admin,sh.sql.audit.log.admin,model_sh_sql_audit_log,group_sql_audit_admin,1,0,0,0
-access_sh_sql_audit_rule_reader,sh.sql.audit.rule.reader,model_sh_sql_audit_rule,group_sql_audit_reader,1,0,0,0
-access_sh_sql_audit_rule_admin,sh.sql.audit.rule.admin,model_sh_sql_audit_rule,group_sql_audit_admin,1,1,1,1
