@@ -618,8 +618,6 @@ def render_formal_audit_report_html(log, live_exists=False, model_label=None):
             f" mediante la regla de automatización «<strong>{auto_name}</strong>» "
             f"(duración: {log.duration_ms:.2f} ms)"
         )
-    elif log.http_method and log.http_path:
-        trigger_note = f" <span class=\"text-muted\">(origen: {esc(log.http_method)} {esc(log.http_path)})</span>"
 
     tx_badge_html = ""
     if log.transaction_state == "rolled_back":
@@ -631,11 +629,11 @@ def render_formal_audit_report_html(log, live_exists=False, model_label=None):
     sec1 = (
         f"<p class=\"mb-3\"><strong>1. Constancia del evento y responsable:</strong> "
         f"Se deja constancia formal de que el día <strong>{esc(long_date)}</strong>, a las <strong>{esc(time_utc)}</strong>, "
-        f"el usuario <strong>{user_name}</strong> <span class=\"text-muted\">(acceso {user_login})</span>, "
-        f"actuando dentro de la compañía <strong>{company_name}</strong>, ejecutó una operación de "
-        f"<strong>{esc(op_verb)}</strong> sobre el registro «<strong>{res_name}</strong>» "
-        f"(ID interno <strong>#{log.res_id}</strong>), perteneciente al modelo "
-        f"<strong>{model_lbl}</strong> <span class=\"text-muted\">({model_tech})</span>, en el área funcional de "
+        f"el usuario <strong>{user_name}</strong> (identificado en el sistema con el acceso "
+        f"<strong>{user_login}</strong>), actuando dentro de la compañía <strong>{company_name}</strong>, "
+        f"ejecutó una operación de <strong>{esc(op_verb)}</strong> sobre el registro «<strong>{res_name}</strong>» "
+        f"(identificador interno <strong>#{log.res_id}</strong>), perteneciente al modelo "
+        f"<strong>{model_lbl}</strong> ({model_tech}), clasificado dentro del área funcional de "
         f"<strong>{area}</strong>{trigger_note}.</p>"
     )
 
@@ -643,27 +641,25 @@ def render_formal_audit_report_html(log, live_exists=False, model_label=None):
     if log.operation == "unlink":
         if log.is_restored and log.restored_res_id:
             status_txt = (
-                f"El registro original «<strong>{res_name}</strong>» (ID #{log.res_id}) fue eliminado en este evento, "
-                f"pero posteriormente fue <strong>restaurado</strong> el "
-                f"{esc(format_spanish_full_datetime(log.restored_date)[2])} con el nuevo identificador "
-                f"<strong>#{log.restored_res_id}</strong>."
+                f"El registro original «<strong>{res_name}</strong>» (ID #{log.res_id}) fue eliminado en este evento "
+                f"y posteriormente restaurado con el identificador interno <strong>#{log.restored_res_id}</strong>."
             )
         else:
             status_txt = (
                 f"Al momento de consultar este informe, el registro original «<strong>{res_name}</strong>» "
-                f"(ID #{log.res_id}) <strong>ya no se encuentra presente en la base de datos</strong>, "
-                f"quedando disponible su snapshot de restauración para administradores autorizados."
+                f"(ID #{log.res_id}) ya no se encuentra presente en la base de datos, producto de la eliminación "
+                f"registrada en este evento."
             )
     elif live_exists:
         status_txt = (
             f"Al momento de consultar este informe, el registro «<strong>{res_name}</strong>» "
-            f"(ID #{log.res_id}) <strong>continúa activo y vigente</strong> en la base de datos."
+            f"(ID #{log.res_id}) continúa vigente y presente en la base de datos."
         )
     else:
         status_txt = (
             f"Al momento de consultar este informe, el registro original «<strong>{res_name}</strong>» "
-            f"(ID #{log.res_id}) <strong>ya no se encuentra presente en la base de datos</strong>, "
-            f"lo cual indica que fue eliminado en una operación posterior a la fecha de este evento."
+            f"(ID #{log.res_id}) ya no se encuentra presente en la base de datos, lo cual indica que fue eliminado "
+            f"en una operación posterior a la fecha de este evento."
         )
     sec2 = f"<p class=\"mb-3\"><strong>2. Situación y contexto del registro afectado:</strong> {status_txt}</p>"
 
@@ -682,7 +678,7 @@ def render_formal_audit_report_html(log, live_exists=False, model_label=None):
         sec3 = (
             f"<div class=\"mb-3\"><strong>3. Relación detallada de las acciones y cambios realizados:</strong> "
             f"Se ejecutó la automatización «<strong>{esc(log.automation_name or 'Automatización')}</strong>» "
-            f"sobre los IDs afectados <span class=\"text-muted\">({affected})</span>, completando la llamada en "
+            f"sobre los IDs afectados ({affected}), completando la llamada en "
             f"<strong>{log.duration_ms:.2f} ms</strong>."
             f"<ol class=\"mt-2 mb-0 ps-4\">"
             f"<li>Estado final de la transacción SQL: <strong>{esc(dict(log._fields['transaction_state'].selection).get(log.transaction_state, log.transaction_state))}</strong>.</li>"
@@ -697,19 +693,19 @@ def render_formal_audit_report_html(log, live_exists=False, model_label=None):
             new_v = esc(ln.new_value or "vacío")
             if log.operation == "write":
                 items_html.append(
-                    f"<li class=\"mb-1\">En el campo <strong>{lbl}</strong> <span class=\"text-muted\">({fname})</span>, "
+                    f"<li class=\"mb-1\">En el campo <strong>{lbl}</strong> ({fname}), "
                     f"el usuario cambió el valor anterior «<strong>{old_v}</strong>» por el nuevo valor "
                     f"«<strong>{new_v}</strong>».</li>"
                 )
             elif log.operation == "create":
                 items_html.append(
-                    f"<li class=\"mb-1\">En el campo <strong>{lbl}</strong> <span class=\"text-muted\">({fname})</span>, "
-                    f"se estableció el valor inicial «<strong>{new_v}</strong>».</li>"
+                    f"<li class=\"mb-1\">En el campo <strong>{lbl}</strong> ({fname}), "
+                    f"el usuario registró el valor inicial «<strong>{new_v}</strong>».</li>"
                 )
             else:
                 items_html.append(
-                    f"<li class=\"mb-1\">En el campo <strong>{lbl}</strong> <span class=\"text-muted\">({fname})</span>, "
-                    f"el valor conservado antes de la eliminación era «<strong>{old_v}</strong>».</li>"
+                    f"<li class=\"mb-1\">En el campo <strong>{lbl}</strong> ({fname}), "
+                    f"el registro conservaba el valor «<strong>{old_v}</strong>» antes de su eliminación.</li>"
                 )
         extra_note = ""
         if omitted_count:
@@ -717,25 +713,35 @@ def render_formal_audit_report_html(log, live_exists=False, model_label=None):
                 f"<div class=\"small text-muted mt-1 ps-3\">… y {omitted_count} campo(s) adicional(es) "
                 f"disponibles en la pestaña <strong>Detalle de Cambios</strong>.</div>"
             )
-        count_txt = f"{len(shown_lines)} campo(s) principales" if omitted_count else f"{len(shown_lines)} campo(s)"
+        total_n = len(shown_lines)
+        count_txt = "1 campo" if total_n == 1 else f"{total_n} campos"
         sec3 = (
             f"<div class=\"mb-3\"><strong>3. Relación detallada de las acciones y cambios realizados:</strong> "
-            f"Durante la ejecución de esta operación se registraron <strong>{count_txt}</strong>:"
+            f"Durante la ejecución de esta operación el usuario afectó un total de "
+            f"<strong>{count_txt}</strong> del registro, efectuando puntualmente lo siguiente:"
             f"<ol class=\"mt-2 mb-0 ps-4\">{''.join(items_html)}</ol>{extra_note}</div>"
         )
     else:
         sec3 = (
             f"<p class=\"mb-3\"><strong>3. Relación detallada de las acciones y cambios realizados:</strong> "
-            f"Se registró la operación de <strong>{esc(op_verb)}</strong> sobre el registro sin cambios en campos "
-            f"principales de negocio.</p>"
+            f"Durante la ejecución de esta operación el usuario afectó un total de <strong>0 campos</strong> "
+            f"principales rastreados.</p>"
         )
 
     # Sección 4
+    sev_rationales = {
+        "critical": "por tratarse de una acción de alto impacto sobre la integridad contable, operativa o de seguridad del sistema que requiere revisión prioritaria",
+        "high": "por involucrar un proceso operativo sensible o una regla de automatización que amerita verificación oportuna",
+        "medium": "por corresponder a una modificación operativa estándar dentro del flujo normal del sistema",
+        "low": "por tratarse de un movimiento operativo rutinario de bajo riesgo",
+    }
+    sev_rationale = sev_rationales.get(log.severity or "medium", sev_rationales["medium"])
+
     monetary_list = detect_monetary_fields(shown_lines)
     if monetary_list:
         mon_txt = (
-            f"Se detectaron alteraciones directas sobre campos catalogados de precio o importe monetario: "
-            f"<strong>{esc(', '.join(monetary_list))}</strong>."
+            f"Se identificaron alteraciones directas sobre campos catalogados de precio o importe monetario "
+            f"(<strong>{esc(', '.join(monetary_list))}</strong>) durante la ejecución de este evento."
         )
     else:
         mon_txt = (
@@ -746,10 +752,16 @@ def render_formal_audit_report_html(log, live_exists=False, model_label=None):
     dt_obj = log.event_date
     if isinstance(dt_obj, str):
         dt_obj = fields.Datetime.to_datetime(dt_obj)
-    if dt_obj and 8 <= dt_obj.hour < 18:
-        schedule_txt = "La actividad fue realizada dentro del horario laboral ordinario configurado (08:00–18:00 UTC)."
+    local_dt = dt_obj
+    if dt_obj:
+        try:
+            local_dt = fields.Datetime.context_timestamp(log, dt_obj)
+        except Exception:
+            local_dt = dt_obj
+    if local_dt and 8 <= local_dt.hour < 18:
+        schedule_txt = "La actividad fue realizada dentro del horario laboral ordinario configurado en el sistema."
     else:
-        schedule_txt = "La actividad fue registrada fuera de la franja horaria ordinaria (08:00–18:00 UTC)."
+        schedule_txt = "La actividad fue realizada fuera del horario laboral ordinario configurado en el sistema."
 
     impact_extra = ""
     if log.impact_summary:
@@ -766,7 +778,7 @@ def render_formal_audit_report_html(log, live_exists=False, model_label=None):
     sec4 = (
         f"<div class=\"mb-0\"><strong>4. Evaluación de impacto y control interno:</strong> "
         f"De acuerdo con las reglas de auditoría vigentes, este evento ha sido clasificado con un nivel de severidad "
-        f"<strong>{esc(sev_lbl)}</strong> en el área de <strong>{area}</strong>. {mon_txt} {schedule_txt}"
+        f"<strong>{esc(sev_lbl)}</strong>, {esc(sev_rationale)}. {mon_txt} {schedule_txt}"
         f"{rollback_extra}{impact_extra}</div>"
     )
 
