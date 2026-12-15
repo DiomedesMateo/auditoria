@@ -186,7 +186,7 @@ class AuditLog(models.Model):
         create_vals = self._prepare_restore_values(target_model, raw_vals)
         restored = target_model.with_context(audit_restoring=True).create(create_vals)
 
-        self.with_context(audit_internal_write=True).write({
+        self.sudo().with_context(audit_internal_write=True).write({
             "is_restored": True,
             "restored_res_id": restored.id,
             "restored_date": fields.Datetime.now(),
