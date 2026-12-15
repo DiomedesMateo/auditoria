@@ -5,6 +5,22 @@
         <field name="model">audit.rule</field>
         <field name="arch" type="xml">
             <list string="Reglas de Auditoría CRUD" decoration-muted="state == 'draft'">
+                <header>
+                    <button name="action_sync_all_models"
+                            string="Sincronizar todos los modelos de la BD"
+                            type="object"
+                            class="btn-primary"
+                            display="always"
+                            groups="audit_trail_pro.group_audit_manager"/>
+                    <button name="action_subscribe"
+                            string="Activar seleccionadas"
+                            type="object"
+                            groups="audit_trail_pro.group_audit_manager"/>
+                    <button name="action_unsubscribe"
+                            string="Desactivar seleccionadas"
+                            type="object"
+                            groups="audit_trail_pro.group_audit_manager"/>
+                </header>
                 <field name="name"/>
                 <field name="model_id"/>
                 <field name="model_name"/>

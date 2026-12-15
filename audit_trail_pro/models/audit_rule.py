@@ -1,10 +1,11 @@
 from odoo import api, fields, models, tools
-from odoo.exceptions import ValidationError
+from odoo.exceptions import AccessError, ValidationError
 
 from .audit_transaction import (
     DEFAULT_EXCLUDED_FIELDS,
     FORBIDDEN_MODELS,
     IMPACT_EXCLUDED_MODELS,
+    is_auditable_business_model,
 )
 
 
@@ -175,3 +176,51 @@ class AuditRule(models.Model):
         res = super().unlink()
         self.env.registry.clear_cache()
         return res
+
+    @api.model
+    def _sync_all_database_models(self, activate=True):
+        """Crea reglas de auditoría para todos los modelos de negocio de la BD."""
+        ir_models = self.env["ir.model"].sudo().search([("transient", "=", False)])
+        existing_model_ids = set(self.sudo().with_context(active_test=False).search([]).mapped("model_id").ids)
+        target_state = "subscribed" if activate else "draft"
+        vals_list = []
+        for ir_model in ir_models:
+            if ir_model.id in existing_model_ids:
+                continue
+            if not is_auditable_business_model(self.env, ir_model):
+                continue
+            vals_list.append({
+                "name": f"Auditoría: {ir_model.name}",
+                "model_id": ir_model.id,
+                "state": target_state,
+                "log_create": True,
+                "log_write": True,
+                "log_unlink": True,
+                "persist_on_rollback": False,
+                "ignore_superuser": False,
+            })
+        if vals_list:
+            self.sudo().with_context(skip_audit=True).create(vals_list)
+        return len(vals_list)
+
+    def action_sync_all_models(self):
+        if not self.env.user.has_group("audit_trail_pro.group_audit_manager"):
+            raise AccessError(
+                "Solo los Administradores de Auditoría pueden sincronizar modelos."
+            )
+        created = self._sync_all_database_models(activate=True)
+        if created:
+            msg = f"Se sincronizaron y activaron {created} nuevo(s) modelo(s) de la base de datos."
+        else:
+            msg = "Todos los modelos auditables de la base de datos ya están sincronizados."
+        return {
+            "type": "ir.actions.client",
+            "tag": "display_notification",
+            "params": {
+                "title": "Sincronización completada",
+                "message": msg,
+                "type": "success",
+                "sticky": False,
+                "next": {"type": "ir.actions.client", "tag": "soft_reload"},
+            },
+        }

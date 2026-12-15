@@ -11,7 +11,11 @@ class TestAuditTrailPro(TransactionCase):
             [("model_id", "=", cls.partner_model.id), ("name", "=", "email")],
             limit=1,
         )
-        cls.rule = cls.env["audit.rule"].create({
+        existing_rule = cls.env["audit.rule"].search(
+            [("model_id", "=", cls.partner_model.id)],
+            limit=1,
+        )
+        vals = {
             "name": "Auditoría Partner Test",
             "model_id": cls.partner_model.id,
             "log_create": True,
@@ -19,7 +23,12 @@ class TestAuditTrailPro(TransactionCase):
             "log_unlink": True,
             "persist_on_rollback": False,
             "excluded_field_ids": [(6, 0, cls.email_field.ids)],
-        })
+        }
+        if existing_rule:
+            existing_rule.write(vals)
+            cls.rule = existing_rule
+        else:
+            cls.rule = cls.env["audit.rule"].create(vals)
         cls.rule.action_subscribe()
 
     def test_01_crud_create_write_unlink(self):
@@ -226,3 +235,21 @@ class TestAuditTrailPro(TransactionCase):
         self.assertIn(str(old_id), dossier.previous_res_ids or "")
         self.assertEqual(dossier.create_count, 2)
         self.assertEqual(dossier.event_count, 5)
+
+    def test_07_sync_all_models(self):
+        self.env["audit.rule"]._sync_all_database_models(activate=True)
+        partner_rule = self.env["audit.rule"].search(
+            [("model_name", "=", "res.partner"), ("state", "=", "subscribed")],
+            limit=1,
+        )
+        user_rule = self.env["audit.rule"].search(
+            [("model_name", "=", "res.users"), ("state", "=", "subscribed")],
+            limit=1,
+        )
+        self.assertTrue(partner_rule, "Debe existir regla activa para res.partner.")
+        self.assertTrue(user_rule, "Debe existir regla activa para res.users.")
+
+        forbidden_count = self.env["audit.rule"].search_count([
+            ("model_name", "in", ("audit.log", "ir.logging", "bus.bus")),
+        ])
+        self.assertEqual(forbidden_count, 0, "No debe crear reglas para modelos técnicos excluidos.")

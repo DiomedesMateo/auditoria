@@ -1,6 +1,6 @@
 {
     "name": "Audit Trail Pro",
-    "version": "19.0.1.3.2",
+    "version": "19.0.1.4.0",
     "category": "Technical",
     "summary": "Auditoría CRUD y de reglas de automatización con persistencia ante rollback SQL",
     "description": """

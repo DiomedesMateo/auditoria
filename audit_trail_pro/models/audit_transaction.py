@@ -43,6 +43,73 @@ IMPACT_EXCLUDED_MODELS = frozenset({
     "ir.cron.trigger",
 })
 
+AUTO_SYNC_INCLUDED_MODELS = frozenset({
+    "ir.rule",
+    "base.automation",
+    "ir.actions.server",
+})
+
+AUTO_SYNC_EXCLUDED_PREFIXES = (
+    "ir.",
+    "bus.",
+    "base.",
+    "web_",
+    "website.visitor",
+    "website.track",
+    "mail.",
+    "discuss.",
+    "rating.",
+    "report.",
+    "auth_",
+    "iap.",
+    "snailmail.",
+    "sms.",
+    "digest.",
+    "onboarding.",
+    "utm.",
+    "fetchmail.",
+    "res.users.log",
+    "res.users.settings",
+    "res.device",
+    "spreadsheet.",
+    "gamification.",
+    "im_livechat.",
+    "chatbot.",
+    "html_editor.",
+    "link.tracker",
+    "theme.",
+    "audit.",
+)
+
+AUTO_SYNC_EXCLUDED_MODELS = FORBIDDEN_MODELS | frozenset({
+    "res.partner.autocomplete.sync",
+    "calendar.alarm",
+    "calendar.alarm_manager",
+    "payment.token",
+    "ir.cron",
+    "ir.attachment",
+})
+
+
+def is_auditable_business_model(env, ir_model_rec):
+    """Indica si un ir.model corresponde a un modelo de negocio auditable automáticamente."""
+    if ir_model_rec.transient:
+        return False
+    mname = ir_model_rec.model
+    if not mname or mname in AUTO_SYNC_EXCLUDED_MODELS:
+        return False
+    if mname not in AUTO_SYNC_INCLUDED_MODELS and mname.startswith(AUTO_SYNC_EXCLUDED_PREFIXES):
+        return False
+    if mname not in env:
+        return False
+    try:
+        model_cls = env[mname]
+    except Exception:
+        return False
+    if getattr(model_cls, "_abstract", False) or not getattr(model_cls, "_auto", True):
+        return False
+    return True
+
 KEY_IMPACT_FIELDS = frozenset({
     "active",
     "state",
