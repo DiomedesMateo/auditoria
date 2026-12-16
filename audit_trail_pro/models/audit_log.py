@@ -2,7 +2,7 @@ import json
 from datetime import timedelta
 
 from odoo import Command, api, fields, models
-from odoo.exceptions import AccessError, UserError
+from odoo.exceptions import AccessError, UserError, ValidationError
 
 from .audit_transaction import (
     SNAPSHOT_SKIP_FIELDS,
@@ -224,8 +224,30 @@ class AuditLog(models.Model):
         if old_logs:
             old_logs.with_context(audit_allow_purge=True).unlink()
 
+    def _resolve_restored_parent_id(self, comodel_name, old_id):
+        if not comodel_name or comodel_name not in self.env or not old_id:
+            return False
+        comodel = self.env[comodel_name].sudo()
+        if comodel.browse(old_id).exists():
+            return old_id
+        restored_log = self.env["audit.log"].sudo().search(
+            [
+                ("model_name", "=", comodel_name),
+                ("res_id", "=", old_id),
+                ("operation", "=", "unlink"),
+                ("is_restored", "=", True),
+                ("restored_res_id", ">", 0),
+            ],
+            order="id desc",
+            limit=1,
+        )
+        if restored_log and comodel.browse(restored_log.restored_res_id).exists():
+            return restored_log.restored_res_id
+        return False
+
     def _prepare_restore_values(self, target_model, raw_vals):
         create_vals = {}
+        missing_required_parents = []
         for fname, val in raw_vals.items():
             if fname in SNAPSHOT_SKIP_FIELDS or fname not in target_model._fields:
                 continue
@@ -236,19 +258,55 @@ class AuditLog(models.Model):
                 continue
             if field.type == "many2one":
                 if val and isinstance(val, int):
-                    if self.env[field.comodel_name].sudo().browse(val).exists():
-                        create_vals[fname] = val
+                    resolved_id = self._resolve_restored_parent_id(field.comodel_name, val)
+                    if resolved_id:
+                        create_vals[fname] = resolved_id
+                    elif field.required:
+                        missing_required_parents.append(
+                            (field.string or fname, field.comodel_name, val)
+                        )
                 elif not val:
                     create_vals[fname] = False
             elif field.type == "many2many":
                 if isinstance(val, list) and val:
-                    existing_ids = self.env[field.comodel_name].sudo().browse(val).exists().ids
-                    create_vals[fname] = [Command.set(existing_ids)]
+                    resolved_ids = []
+                    for rel_id in val:
+                        if isinstance(rel_id, int):
+                            rid = self._resolve_restored_parent_id(field.comodel_name, rel_id)
+                            if rid and rid not in resolved_ids:
+                                resolved_ids.append(rid)
+                    create_vals[fname] = [Command.set(resolved_ids)] if resolved_ids else [Command.clear()]
                 else:
                     create_vals[fname] = [Command.clear()]
             else:
                 create_vals[fname] = val
-        return create_vals
+        return create_vals, missing_required_parents
+
+    def _build_draft_fallback_vals(self, target_model, create_vals):
+        draft_vals = dict(create_vals)
+        changed = False
+        for sfield in ("state", "x_state"):
+            if sfield not in draft_vals or draft_vals.get(sfield) == "draft":
+                continue
+            field = target_model._fields.get(sfield)
+            if not field or field.type != "selection":
+                continue
+            sel_vals = (
+                field.get_values(self.env)
+                if hasattr(field, "get_values")
+                else [
+                    k
+                    for k, _ in (
+                        field.selection(target_model)
+                        if callable(field.selection)
+                        else (field.selection or [])
+                    )
+                ]
+            )
+            if "draft" in sel_vals:
+                draft_vals[sfield] = "draft"
+                changed = True
+        return draft_vals if changed else None
 
     def action_restore_record(self):
         self.ensure_one()
@@ -271,11 +329,47 @@ class AuditLog(models.Model):
             raise UserError("El snapshot guardado no tiene un formato JSON válido.") from exc
 
         target_model = self.env[self.model_name]
-        create_vals = self._prepare_restore_values(target_model, raw_vals)
-        restored = target_model.with_context(
-            audit_restoring=True,
-            audit_target_record_id=self.record_id.id if self.record_id else False,
-        ).create(create_vals)
+        create_vals, missing_required_parents = self._prepare_restore_values(target_model, raw_vals)
+        if missing_required_parents:
+            missing_desc = ", ".join(
+                f"«{lbl}» ({comodel} #{old_id})"
+                for lbl, comodel, old_id in missing_required_parents
+            )
+            raise UserError(
+                "No se puede restaurar este registro de forma aislada porque depende de registros "
+                f"padre que también fueron eliminados y aún no existen: {missing_desc}.\n\n"
+                "Restaure primero el registro padre correspondiente e intente nuevamente."
+            )
+
+        restore_ctx = {
+            "audit_restoring": True,
+            "audit_target_record_id": self.record_id.id if self.record_id else False,
+            "skip_x_cons_sync": True,
+            "tracking_disable": True,
+            "mail_create_nolog": True,
+            "mail_create_nosubscribe": True,
+        }
+        restored = None
+        try:
+            with self.env.cr.savepoint():
+                restored = target_model.with_context(**restore_ctx).create(create_vals)
+        except (UserError, ValidationError) as first_exc:
+            draft_vals = self._build_draft_fallback_vals(target_model, create_vals)
+            if not draft_vals:
+                raise UserError(
+                    f"Odoo bloqueó la restauración del registro ({self.model_name}): {first_exc}"
+                ) from first_exc
+            try:
+                with self.env.cr.savepoint():
+                    restored = target_model.with_context(**restore_ctx).create(draft_vals)
+            except Exception as second_exc:
+                raise UserError(
+                    f"No se pudo restaurar el registro ({self.model_name}) ni siquiera en estado Borrador: {second_exc}"
+                ) from second_exc
+        except Exception as exc:
+            raise UserError(
+                f"No se pudo restaurar el registro ({self.model_name}): {exc}"
+            ) from exc
 
         self.sudo().with_context(audit_internal_write=True).write({
             "is_restored": True,
