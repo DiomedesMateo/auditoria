@@ -109,35 +109,36 @@ class BaseModelAuditHook(models.AbstractModel):
         if not rule or not records:
             return records
         try:
-            excluded = rule["excluded_fields"]
-            payloads = []
-            pairs = (
-                zip(records, vals_list)
-                if len(records) == len(vals_list)
-                else ((rec, vals_list[0] if vals_list else {}) for rec in records)
-            )
-            for rec, vals in pairs:
-                lines = []
-                for fname in vals:
-                    if fname in excluded or fname not in rec._fields:
-                        continue
-                    field = rec._fields[fname]
-                    if not field.store:
-                        continue
-                    new_txt = format_field_value(rec, field, rec[fname])
-                    lines.append({
-                        "field_name": fname,
-                        "field_description": field.string or fname,
-                        "field_type": field.type,
-                        "old_value": "",
-                        "new_value": new_txt,
-                    })
-                payloads.append(
-                    self._audit_build_base_payload(
-                        rule, "create", rec.id, rec.display_name, lines
-                    )
+            with self.env.cr.savepoint():
+                excluded = rule["excluded_fields"]
+                payloads = []
+                pairs = (
+                    zip(records, vals_list)
+                    if len(records) == len(vals_list)
+                    else ((rec, vals_list[0] if vals_list else {}) for rec in records)
                 )
-            self._audit_dispatch_payloads(rule, payloads)
+                for rec, vals in pairs:
+                    lines = []
+                    for fname in vals:
+                        if fname in excluded or fname not in rec._fields:
+                            continue
+                        field = rec._fields[fname]
+                        if not field.store:
+                            continue
+                        new_txt = format_field_value(rec, field, rec[fname])
+                        lines.append({
+                            "field_name": fname,
+                            "field_description": field.string or fname,
+                            "field_type": field.type,
+                            "old_value": "",
+                            "new_value": new_txt,
+                        })
+                    payloads.append(
+                        self._audit_build_base_payload(
+                            rule, "create", rec.id, rec.display_name, lines
+                        )
+                    )
+                self._audit_dispatch_payloads(rule, payloads)
         except Exception:
             _logger.exception("Error auditando create() en modelo %s.", self._name)
         return records
@@ -158,11 +159,12 @@ class BaseModelAuditHook(models.AbstractModel):
 
         snapshots = {}
         try:
-            for rec in self:
-                snapshots[rec.id] = {
-                    fname: format_field_value(rec, rec._fields[fname], rec[fname])
-                    for fname in tracked_fields
-                }
+            with self.env.cr.savepoint():
+                for rec in self:
+                    snapshots[rec.id] = {
+                        fname: format_field_value(rec, rec._fields[fname], rec[fname])
+                        for fname in tracked_fields
+                    }
         except Exception:
             _logger.exception("Error tomando snapshot previo en write() de %s.", self._name)
             snapshots = {}
@@ -172,31 +174,32 @@ class BaseModelAuditHook(models.AbstractModel):
             return res
 
         try:
-            payloads = []
-            for rec in self:
-                before = snapshots.get(rec.id, {})
-                lines = []
-                for fname in tracked_fields:
-                    field = rec._fields[fname]
-                    old_txt = before.get(fname, "")
-                    new_txt = format_field_value(rec, field, rec[fname])
-                    if old_txt != new_txt:
-                        lines.append({
-                            "field_name": fname,
-                            "field_description": field.string or fname,
-                            "field_type": field.type,
-                            "old_value": old_txt,
-                            "new_value": new_txt,
-                        })
-                if lines:
-                    changed_fnames = [ln["field_name"] for ln in lines]
-                    impact = detect_relational_impact(rec, "write", changed_fields=changed_fnames)
-                    payloads.append(
-                        self._audit_build_base_payload(
-                            rule, "write", rec.id, rec.display_name, lines, impact_summary=impact
+            with self.env.cr.savepoint():
+                payloads = []
+                for rec in self:
+                    before = snapshots.get(rec.id, {})
+                    lines = []
+                    for fname in tracked_fields:
+                        field = rec._fields[fname]
+                        old_txt = before.get(fname, "")
+                        new_txt = format_field_value(rec, field, rec[fname])
+                        if old_txt != new_txt:
+                            lines.append({
+                                "field_name": fname,
+                                "field_description": field.string or fname,
+                                "field_type": field.type,
+                                "old_value": old_txt,
+                                "new_value": new_txt,
+                            })
+                    if lines:
+                        changed_fnames = [ln["field_name"] for ln in lines]
+                        impact = detect_relational_impact(rec, "write", changed_fields=changed_fnames)
+                        payloads.append(
+                            self._audit_build_base_payload(
+                                rule, "write", rec.id, rec.display_name, lines, impact_summary=impact
+                            )
                         )
-                    )
-            self._audit_dispatch_payloads(rule, payloads)
+                self._audit_dispatch_payloads(rule, payloads)
         except Exception:
             _logger.exception("Error auditando write() en modelo %s.", self._name)
         return res
@@ -208,30 +211,31 @@ class BaseModelAuditHook(models.AbstractModel):
 
         snapshots = []
         try:
-            excluded = rule["excluded_fields"]
-            stored_fields = [
-                (fname, field)
-                for fname, field in self._fields.items()
-                if fname not in excluded
-                and field.store
-                and not is_technical_noise_field(fname, field.type)
-            ]
-            for rec in self:
-                lines = []
-                for fname, field in stored_fields:
-                    val_txt = format_field_value(rec, field, rec[fname])
-                    if is_meaningful_display_value(val_txt):
-                        lines.append({
-                            "field_name": fname,
-                            "field_description": field.string or fname,
-                            "field_type": field.type,
-                            "old_value": val_txt,
-                            "new_value": "",
-                        })
-                impact = detect_relational_impact(rec, "unlink")
-                snapshots.append(
-                    (rec.id, rec.display_name, lines, serialize_record_snapshot(rec), impact)
-                )
+            with self.env.cr.savepoint():
+                excluded = rule["excluded_fields"]
+                stored_fields = [
+                    (fname, field)
+                    for fname, field in self._fields.items()
+                    if fname not in excluded
+                    and field.store
+                    and not is_technical_noise_field(fname, field.type)
+                ]
+                for rec in self:
+                    lines = []
+                    for fname, field in stored_fields:
+                        val_txt = format_field_value(rec, field, rec[fname])
+                        if is_meaningful_display_value(val_txt):
+                            lines.append({
+                                "field_name": fname,
+                                "field_description": field.string or fname,
+                                "field_type": field.type,
+                                "old_value": val_txt,
+                                "new_value": "",
+                            })
+                    impact = detect_relational_impact(rec, "unlink")
+                    snapshots.append(
+                        (rec.id, rec.display_name, lines, serialize_record_snapshot(rec), impact)
+                    )
         except Exception:
             _logger.exception("Error tomando snapshot previo en unlink() de %s.", self._name)
             snapshots = []
@@ -240,14 +244,15 @@ class BaseModelAuditHook(models.AbstractModel):
 
         if snapshots:
             try:
-                payloads = []
-                for rec_id, res_name, lines, snapshot_json, impact in snapshots:
-                    payload = self._audit_build_base_payload(
-                        rule, "unlink", rec_id, res_name, lines, impact_summary=impact
-                    )
-                    payload["snapshot_json"] = snapshot_json
-                    payloads.append(payload)
-                self._audit_dispatch_payloads(rule, payloads)
+                with self.env.cr.savepoint():
+                    payloads = []
+                    for rec_id, res_name, lines, snapshot_json, impact in snapshots:
+                        payload = self._audit_build_base_payload(
+                            rule, "unlink", rec_id, res_name, lines, impact_summary=impact
+                        )
+                        payload["snapshot_json"] = snapshot_json
+                        payloads.append(payload)
+                    self._audit_dispatch_payloads(rule, payloads)
             except Exception:
                 _logger.exception("Error auditando unlink() en modelo %s.", self._name)
         return res
